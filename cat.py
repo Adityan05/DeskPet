@@ -34,7 +34,20 @@ GRAVITY = 1.2
 NOTICE_RADIUS = 160       # px: how close the mouse must be for the cat to notice it
 NOTICE_COOLDOWN = 25.0    # s between "oh, a cursor!" moments
 
-# state -> list of (frame name, mirrored for facing left?), frame duration (ms)
+# Attention. Ignored time only counts while you're at the computer (mouse moved recently).
+# Mood: 0 happy -> 1 annoyed (angry stares) -> 2 angry (+ eats your "application")
+#       -> 3 furious (+ scratches your screen). Petting, feeding, picking up or playing resets it.
+if os.environ.get("DESKTOP_CAT_IMPATIENT"):   # quick demo: moods change within a minute
+    MOOD_AFTER = (20, 40, 60)                  # seconds ignored before mood 1, 2, 3
+    DEMAND_EVERY = (6, 10)                     # seconds between tantrums
+else:
+    MOOD_AFTER = (5 * 60, 10 * 60, 15 * 60)
+    DEMAND_EVERY = (40, 80)
+AWAY_AFTER = 180          # s without mouse movement = you're away, so the cat stops counting
+SCRATCH_LIFE = 25.0       # s scratch marks stay on screen
+MOODS = ["😺 Happy", "😾 Annoyed", "😠 Angry", "🙀 Furious"]
+
+# state -> frame names, frame duration (ms)
 # Frames whose art faces right get mirrored when the cat faces left.
 ANIMS = {
     "walk":   (["walk_0", "walk_1", "walk_2", "walk_3"], 140),
@@ -47,10 +60,18 @@ ANIMS = {
     "back":   (["back"], 1000),
     "held":   (["stare"], 1000),
     "fall":   (["stare"], 1000),
+    "eat":    (["eat_0", "eat_1", "eat_0", "eat_1", "eat_2"], 230),
+    "chew":   (["chew_0", "chew_1", "chew_0", "chew_1", "chew_2"], 230),
+    "angry":  (["front"], 1000),
+    "scratch": (["back"], 225),
+    "sulk":   (["back"], 1000),
 }
+# states a tantrum won't interrupt
+BUSY = {"held", "fall", "eat", "chew", "angry", "scratch", "sulk", "blink", "nap"}
 
 HEART = [".##.##.", "#######", "#######", ".#####.", "..###..", "...#..."]
 ZED = ["####", "...#", "..#.", ".#..", "####"]
+ANGER = [".##.##.", "##...##", "#.....#", ".......", "#.....#", "##...##", ".##.##."]   # the manga "vein pop" mark
 
 DESKTOP_ENTRY = """[Desktop Entry]
 Type=Application
@@ -115,6 +136,92 @@ class Frame:
         return self.h
 
 
+def overlay_window(win):
+    """Common setup: borderless, transparent, always on top, not in the taskbar."""
+    win.set_decorated(False)
+    win.set_resizable(False)
+    win.set_keep_above(True)
+    win.set_skip_taskbar_hint(True)
+    win.set_skip_pager_hint(True)
+    win.set_accept_focus(False)
+    win.set_type_hint(Gdk.WindowTypeHint.UTILITY)
+    win.set_app_paintable(True)
+    win.stick()  # visible on every workspace
+    visual = win.get_screen().get_rgba_visual()
+    if visual is not None:
+        win.set_visual(visual)
+
+
+class ScratchLayer(Gtk.Window):
+    """Claw marks "on your screen": a see-through window clicks pass straight through."""
+
+    def __init__(self):
+        super().__init__(type=Gtk.WindowType.TOPLEVEL)
+        self.set_title("Desktop Cat scratches")
+        overlay_window(self)
+        self.marks = []    # [x0, y0, x1, y1, born]
+        self.scale = 1
+        self.connect("draw", self.on_draw)
+        self.connect("realize", lambda *_: self.input_shape_combine_region(cairo.Region()))
+
+    def start(self, x, y, scale):
+        """Begin a scratching session with the window's top-left at (x, y)."""
+        self.scale = scale
+        self.marks = []
+        w, h = 150 * scale, 120 * scale
+        self.set_size_request(w, h)
+        self.resize(w, h)
+        self.move(int(x), int(y))
+        self.swipe(GLib.get_monotonic_time() / 1e6)   # first swipe straight away
+
+    def swipe(self, now):
+        if not self.get_visible():
+            self.show()
+        s = self.scale
+        cx = random.uniform(15, 110) * s
+        top = random.uniform(5, 40) * s
+        length = random.uniform(45, 70) * s
+        drift = random.uniform(-14, 14) * s
+        for i in range(3):
+            x0 = cx + i * 7 * s
+            self.marks.append([x0, top + abs(i - 1) * 4 * s, x0 + drift, top + length, now])
+
+    def tick(self, now):
+        if not self.get_visible():
+            return
+        self.marks = [m for m in self.marks if now - m[4] < SCRATCH_LIFE]
+        if not self.marks:
+            self.hide()
+        else:
+            self.queue_draw()
+
+    def on_draw(self, _w, cr):
+        cr.set_operator(cairo.OPERATOR_SOURCE)
+        cr.set_source_rgba(0, 0, 0, 0)
+        cr.paint()
+        cr.set_operator(cairo.OPERATOR_OVER)
+        now = GLib.get_monotonic_time() / 1e6
+        s = self.scale
+        px = 2 * s
+        for x0, y0, x1, y1, born in self.marks:
+            age = now - born
+            grow = min(1.0, age / 0.15)                   # the claw drags down quickly
+            alpha = min(1.0, (SCRATCH_LIFE - age) / 4.0)  # fades over the last 4 s
+            steps = max(1, int(2 * math.hypot(x1 - x0, y1 - y0) / px * grow))
+            cells = [(x0 + (x1 - x0) * k / steps * grow, y0 + (y1 - y0) * k / steps * grow)
+                     for k in range(steps + 1)]
+            cells = {(int(x // px) * px, int(y // px) * px) for x, y in cells}
+            cr.set_source_rgba(0.12, 0.10, 0.10, 0.85 * alpha)
+            for x, y in cells:
+                cr.rectangle(x - s, y - s, px + 2 * s, px + 2 * s)
+            cr.fill()
+            cr.set_source_rgba(0.97, 0.96, 0.93, alpha)
+            for x, y in cells:
+                cr.rectangle(x, y, px, px)
+            cr.fill()
+        return False
+
+
 class Cat(Gtk.Window):
     def __init__(self):
         super().__init__(type=Gtk.WindowType.TOPLEVEL)
@@ -122,23 +229,11 @@ class Cat(Gtk.Window):
         self.scale = int(self.cfg.get("scale", 1))
 
         self.set_title("Desktop Cat")
-        self.set_decorated(False)
-        self.set_resizable(False)
-        self.set_keep_above(True)
-        self.set_skip_taskbar_hint(True)
-        self.set_skip_pager_hint(True)
-        self.set_accept_focus(False)
-        self.set_type_hint(Gdk.WindowTypeHint.UTILITY)
-        self.set_app_paintable(True)
-        self.stick()  # visible on every workspace
-
+        overlay_window(self)
         screen = self.get_screen()
-        visual = screen.get_rgba_visual()
-        if visual is None or not screen.is_composited():
+        if screen.get_rgba_visual() is None or not screen.is_composited():
             print("Desktop Cat: no compositing, so the cat will sit in a box. "
                   "Turn on desktop effects in Cinnamon's settings.", file=sys.stderr)
-        if visual is not None:
-            self.set_visual(visual)
 
         self.add_events(Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.BUTTON_RELEASE_MASK
                         | Gdk.EventMask.POINTER_MOTION_MASK)
@@ -175,6 +270,18 @@ class Cat(Gtk.Window):
         self.press = None        # (x_root, y_root, offset_x, offset_y) while button 1 is down
         self.dragging = False
         self.last_mask_key = None
+        self.clock = 0               # ms since start, drives shakes and blinking marks
+
+        # attention / mood
+        self.ignored = 0.0           # seconds you've been at the computer without attention
+        self.last_pointer = self.pointer()
+        self.last_move = 0.0         # self.clock (s) when the mouse last moved
+        self.next_demand = 0.0       # self.ignored value at which the next tantrum may start
+        self.demand = None           # tantrum the cat is walking over to do: angry/chew/scratch
+        self.demand_walk = 0.0
+        self.sulk_pets = 0           # a furious cat needs two pets to forgive you
+        self.scratches = ScratchLayer()
+        self.swipe_acc = 0
 
         self.move(int(self.x), int(self.y))
         self.set_state("sit", 2.0)
@@ -225,7 +332,9 @@ class Cat(Gtk.Window):
         if name == "sit":
             name = "sit_right" if self.facing == 1 else "sit_left"
             return name, 1   # these two have their own art, no mirroring
-        if name in ("front", "tail_flick", "stare", "blink", "back"):
+        if name.startswith("eat_"):   # the eating art has its own left/right versions
+            return "eat_%s_%s" % ("r" if self.facing == 1 else "l", name[-1]), 1
+        if name in ("front", "tail_flick", "stare", "blink", "back") or name.startswith("chew_"):
             return name, 1
         return name, self.facing
 
@@ -259,8 +368,13 @@ class Cat(Gtk.Window):
 
     def choose_next(self):
         """Pick what to do next. Tired cats nap more, rested cats roam more."""
-        if self.state == "blink":           # just petted: linger and look at you
+        if self.state in ("blink", "eat"):  # just petted or fed: linger and look at you
+            if self.state == "eat":
+                self.particles.append(["heart", 0, 0, 0.0])
             self.set_state("stare", random.uniform(2.5, 4))
+            return
+        if self.state == "angry" and self.mood() >= 3 and random.random() < 0.6:
+            self.start_act("scratch")       # furious: glare, then go for the screen
             return
         e = self.energy
         options = [
@@ -268,7 +382,8 @@ class Cat(Gtk.Window):
             ("sit",   20,               lambda: random.uniform(3, 8)),
             ("flick", 8,                lambda: 1.3),
             ("groom", 14,               lambda: random.uniform(4, 9)),
-            ("nap",   4 + 30 * (1 - e), lambda: random.uniform(25, 70)),
+            ("nap",   (4 + 30 * (1 - e)) * (self.mood() < 2),  # too cross to sleep
+                      lambda: random.uniform(25, 70)),
             ("stare", 6,                lambda: random.uniform(3, 6)),
             ("back",  5,                lambda: random.uniform(3, 7)),
         ]
@@ -282,12 +397,76 @@ class Cat(Gtk.Window):
             self.facing = -self.facing
         self.set_state(state, dur())
 
+    # ---------- attention & tantrums ----------
+
+    def mood(self):
+        return sum(self.ignored >= t for t in MOOD_AFTER)
+
+    def attention(self):
+        """You did something with the cat: all is forgiven."""
+        self.ignored = 0.0
+        self.next_demand = 0.0
+        self.demand = None
+        self.sulk_pets = 0
+
+    def track_attention(self, dt):
+        p = self.pointer()
+        now = self.clock / 1000.0
+        if p != self.last_pointer:
+            self.last_pointer = p
+            self.last_move = now
+        if now - self.last_move < AWAY_AFTER:      # you're here, just not playing with me
+            self.ignored += dt
+
+    def maybe_tantrum(self):
+        mood = self.mood()
+        if mood == 0 or self.demand or self.following or self.state in BUSY:
+            return
+        if self.ignored < self.next_demand:
+            return
+        self.next_demand = self.ignored + random.uniform(*DEMAND_EVERY)
+        acts = {1: ["angry"], 2: ["angry", "chew", "chew"], 3: ["angry", "chew", "scratch", "scratch"]}
+        self.demand = random.choice(acts[mood])
+        self.demand_walk = 12.0                     # give up walking after this and just do it
+        self.set_state("walk", 999)
+
+    def walk_to_pointer(self, left, right, speed):
+        """Step toward the mouse along the floor. True once the cat is under it."""
+        px, _ = self.pointer()
+        target = min(max(px - self.win_w / 2, left), right)
+        dx = target - self.x
+        if abs(dx) <= 12 * self.scale:
+            return True
+        self.facing = 1 if dx > 0 else -1
+        self.x += self.facing * min(abs(dx), speed * self.scale)
+        return False
+
+    def start_act(self, act):
+        self.demand = None
+        self.notice_cool = NOTICE_COOLDOWN
+        if act == "angry":
+            self.set_state("angry", random.uniform(3.5, 5.5))
+        elif act == "chew":
+            self.set_state("chew", random.uniform(6, 9))
+        elif act == "scratch":
+            fr = self.frames[("back", 1)]
+            _, oy = self.frame_origin(fr)
+            cx = self.x + self.win_w / 2
+            self.scratches.start(cx - 75 * self.scale, self.y + oy - 85 * self.scale, self.scale)
+            self.swipe_acc = 0
+            self.set_state("scratch", random.uniform(4, 6))
+
+    # ---------- main loop ----------
+
     def tick(self):
         dt = TICK_MS / 1000.0
+        self.clock += TICK_MS
         self.notice_cool = max(0.0, self.notice_cool - dt)
         area = self.workarea()
         left, right = area.x, area.x + area.width - self.win_w
         ground = self.ground_y()
+        self.track_attention(dt)
+        self.scratches.tick(GLib.get_monotonic_time() / 1e6)
 
         if self.state == "held":
             pass
@@ -306,7 +485,16 @@ class Cat(Gtk.Window):
         else:
             self.y = ground  # stay on the floor even if the panel or resolution changes
             self.state_time -= dt
-            if self.state == "walk":
+            if self.demand:                          # marching over to you, tail up
+                self.demand_walk -= dt
+                if self.walk_to_pointer(left, right, FOLLOW_SPEED) or self.demand_walk <= 0:
+                    self.start_act(self.demand)
+            elif self.state == "scratch":
+                self.swipe_acc += TICK_MS
+                if self.swipe_acc >= 900:
+                    self.swipe_acc = 0
+                    self.scratches.swipe(GLib.get_monotonic_time() / 1e6)
+            elif self.state == "walk":
                 self.x += self.facing * WALK_SPEED * self.scale
                 self.energy = max(0.0, self.energy - 0.0015)
                 if self.x <= left or self.x >= right:
@@ -318,8 +506,10 @@ class Cat(Gtk.Window):
                 if self.zzz_acc > 1.6:
                     self.zzz_acc = 0
                     self.particles.append(["z", 0, 0, 0.0])
-            self.maybe_notice_mouse()
-            if self.state_time <= 0:
+            if not self.demand:
+                self.maybe_notice_mouse()
+                self.maybe_tantrum()
+            if self.state_time <= 0 and not self.demand:
                 self.choose_next()
 
         self.x = min(max(self.x, left), right)
@@ -355,14 +545,9 @@ class Cat(Gtk.Window):
                 self.set_state("stare", random.uniform(3, 6))
 
     def do_follow(self, left, right):
-        px, _ = self.pointer()
-        target = min(max(px - self.win_w / 2, left), right)
-        dx = target - self.x
-        if abs(dx) > 12 * self.scale:
+        if not self.walk_to_pointer(left, right, FOLLOW_SPEED):
             if self.state != "walk":
                 self.set_state("walk", 999)
-            self.facing = 1 if dx > 0 else -1
-            self.x += self.facing * min(abs(dx), FOLLOW_SPEED * self.scale)
         elif self.state != "stare":
             self.set_state("stare", 999)
 
@@ -370,12 +555,25 @@ class Cat(Gtk.Window):
 
     def pet(self):
         self.following = False
+        self.notice_cool = 8.0
+        if self.mood() >= 3 and self.sulk_pets == 0:
+            # furious: the first pet only gets you a turned back. Pet again to make up.
+            self.sulk_pets = 1
+            self.demand = None
+            self.set_state("sulk", 4)
+            return
+        self.attention()
         self.set_state("blink", 1.4)
         self.particles.append(["heart", 0, 0, 0.0])
-        self.notice_cool = 8.0
+
+    def feed(self):
+        self.following = False
+        self.attention()
+        self.set_state("eat", random.uniform(7, 10))
 
     def on_press(self, _w, ev):
         if ev.button == 1 and ev.type == Gdk.EventType._2BUTTON_PRESS:
+            self.attention()
             self.following = not self.following
             self.follow_left = 20.0
             if not self.following:
@@ -397,6 +595,7 @@ class Cat(Gtk.Window):
         if not self.dragging and math.hypot(ev.x_root - sx, ev.y_root - sy) > 5:
             self.dragging = True
             self.following = False
+            self.attention()
             self.set_state("held", 999)
         if self.dragging:
             self.x = ev.x_root - ox
@@ -426,7 +625,12 @@ class Cat(Gtk.Window):
             mi.connect("activate", lambda *_: cb())
             menu.append(mi)
 
+        mood = Gtk.MenuItem(label="Mood: " + MOODS[self.mood()])
+        mood.set_sensitive(False)
+        menu.append(mood)
+        menu.append(Gtk.SeparatorMenuItem())
         item("Pet", self.pet)
+        item("Feed", self.feed)
         follow = Gtk.CheckMenuItem(label="Follow me")
         follow.set_active(self.following)
         follow.connect("toggled", lambda w: self.set_following(w.get_active()))
@@ -461,9 +665,11 @@ class Cat(Gtk.Window):
 
     def command(self, state, duration):
         self.following = False
+        self.attention()
         self.set_state(state, duration)
 
     def set_following(self, on):
+        self.attention()
         self.following = on
         self.follow_left = 20.0 if on else 0
         if not on:
@@ -503,13 +709,23 @@ class Cat(Gtk.Window):
         cr.paint()
         cr.set_operator(cairo.OPERATOR_OVER)
 
-        fr = self.current_frame()
-        ox, oy = self.frame_origin(fr)
-        cr.set_source_surface(fr.surface, ox, oy)
-        cr.paint()
-
         s = self.scale
         px = 2 * s  # particle "pixel" size, chunky like the sprite art
+        fr = self.current_frame()
+        ox, oy = self.frame_origin(fr)
+        dx = 0
+        if self.state == "angry" and (self.clock // 1000) % 2 == 0:
+            dx = s if (self.clock // 66) % 2 else -s          # trembling with rage
+        elif self.state == "scratch":
+            dx = 3 * s if (self.clock // 225) % 2 else -3 * s  # swiping left, right, left
+        cr.set_source_surface(fr.surface, ox + dx, oy)
+        cr.paint()
+
+        if self.state in ("angry", "chew", "scratch", "sulk") or self.demand:
+            if (self.clock // 350) % 3:                       # pulsing anger mark
+                self.draw_sprite(cr, ANGER, self.win_w // 2 + 12 * s + dx, oy + 2 * s, px,
+                                 (0.86, 0.16, 0.18, 1.0), 1.0)
+
         for kind, _, _, age in self.particles:
             alpha = min(1.0, 2.0 - age)          # solid, then fades in the last second
             rise = int(age * 9) * s

@@ -73,6 +73,29 @@ def main():
     print("Wrote %d frames to %s" % (len(written), out_dir))
     if missing:
         sys.exit("Missing frames: " + ", ".join(missing))
+    slice_extra_strip(out_dir)
+
+
+# The second sprite strip (chewing paper + eating from a bowl): nine 96x80 frames in a row.
+EXTRA_STRIP = os.path.join(os.path.dirname(os.path.abspath(__file__)), "images", "extra_sprites_strip.png")
+EXTRA_NAMES = ["chew_0", "chew_1", "chew_2",
+               "eat_r_0", "eat_r_1", "eat_r_2", "eat_l_0", "eat_l_1", "eat_l_2"]
+
+
+def slice_extra_strip(out_dir):
+    if not os.path.exists(EXTRA_STRIP):
+        print("No %s, so skipping the eating/chewing frames." % EXTRA_STRIP)
+        return
+    import cairo
+    strip = cairo.ImageSurface.create_from_png(EXTRA_STRIP)
+    w, h = strip.get_width() // len(EXTRA_NAMES), strip.get_height()
+    for i, name in enumerate(EXTRA_NAMES):
+        frame = cairo.ImageSurface(cairo.FORMAT_ARGB32, w, h)
+        cr = cairo.Context(frame)
+        cr.set_source_surface(strip, -i * w, 0)
+        cr.paint()
+        frame.write_to_png(os.path.join(out_dir, name + ".png"))
+    print("Wrote %d eating/chewing frames to %s" % (len(EXTRA_NAMES), out_dir))
 
 
 if __name__ == "__main__":

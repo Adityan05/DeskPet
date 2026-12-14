@@ -2,6 +2,7 @@
 
 A pixel-art tabby cat that lives along the bottom of your screen on Linux Mint (Cinnamon, X11).
 It walks, sits, grooms, naps, stares at your mouse, and reacts when you pet it or pick it up.
+**Ignore it for too long and it gets cross:** it glares at you, eats your work, and scratches your screen.
 
 <p align="center">
   <img src="images/walk_left.gif" alt="Cat walking left" width="240">
@@ -12,6 +13,11 @@ It walks, sits, grooms, naps, stares at your mouse, and reacts when you pet it o
   <img src="images/stare.gif" alt="Cat staring with sparkly eyes" width="160">
 </p>
 <p align="center"><i>Walking · Grooming · Staring at you</i></p>
+<p align="center">
+  <img src="images/eat.gif" alt="Cat eating from its bowl" width="200">
+  <img src="images/chew_paper.gif" alt="Cat chewing your paper" width="170">
+</p>
+<p align="center"><i>Eating when you feed it · Eating your work when you ignore it</i></p>
 
 ---
 
@@ -75,7 +81,8 @@ Get the original sprite page ("Tabby cat pixel sprites - Tabby sprite set.html")
 python3 extract_sprites.py "/path/to/Tabby cat pixel sprites - Tabby sprite set.html"
 ```
 
-This recreates the 15 frame images in `sprites/`. Then continue from step 4.
+This recreates all 24 frame images in `sprites/`: 15 from the HTML page, plus the 9
+eating/chewing frames cut from `images/extra_sprites_strip.png`. Then continue from step 4.
 
 ### Sharing it with someone
 Zip the folder and send it. Leave out nothing except `__pycache__` if it exists:
@@ -125,10 +132,44 @@ bash ~/Desktop/Cat/install.sh
 | Left-click while it naps | Wakes up and stares |
 | Drag | Picks it up; let go and it falls back down to the panel |
 | Double-click | Follows your mouse along the panel for 20 seconds (double-click again to stop) |
-| Right-click | Menu: Pet, Follow me, Sit, Groom, Nap, Go for a walk, Size 1×/2×/3×, Start at login, Quit |
+| Right-click | Menu: Mood, Pet, Feed, Follow me, Sit, Groom, Nap, Go for a walk, Size 1×/2×/3×, Start at login, Quit |
+| Right-click → **Feed** | A food bowl appears and it eats happily, then a heart |
+| Ignore it for 5+ minutes | It gets cross. See "When you ignore the cat" below |
 
 Clicks just beside the cat go through to whatever is underneath, so it never gets in your way.
 It shows on every workspace.
+
+### When you ignore the cat 😾
+
+The cat keeps track of how long you've been **at the computer without paying it any attention**.
+Attention means petting, feeding, picking it up, double-clicking or choosing something from
+its menu. Its mood gets worse step by step:
+
+| Ignored for | Mood | What it does (every 40–80 seconds) |
+|---|---|---|
+| 0–5 min | 😺 Happy | Normal cat life |
+| 5 min | 😾 Annoyed | Marches over to below your mouse pointer, a red anger mark 💢 pops up, and it glares at you, trembling |
+| 10 min | 😠 Angry | Also **eats your work**: walks over and chews a sheet of paper |
+| 15 min | 🙀 Furious | Also **scratches your screen**: turns to the screen and claws at it, leaving white scratch marks that fade after 25 seconds. Too cross to nap. |
+
+**Making up:** pet it once and all is forgiven (blink + heart). A **furious** cat sulks
+with its back to you after the first pet, so **pet it a second time** to make up.
+Feeding it also works.
+
+Right-click shows its current **Mood** at the top of the menu.
+
+The scratches are only drawn on top of the screen. Nothing underneath is touched, and you can
+click straight through them.
+
+If you haven't moved the mouse for 3 minutes, the cat assumes you're away and stops counting,
+so it won't tear the place apart while you're at lunch.
+
+**Want to see it right away?** Start it in demo mode, where the moods arrive after
+20, 40 and 60 seconds instead of 5, 10 and 15 minutes:
+
+```bash
+pkill -f Desktop/Cat/cat.py; DESKTOP_CAT_IMPATIENT=1 python3 ~/Desktop/Cat/cat.py &
+```
 
 ---
 
@@ -140,7 +181,7 @@ Everything comes with Linux Mint. Nothing extra had to be installed.
 |---|---|
 | **Python 3** | The language the cat is written in |
 | **GTK 3** (`python3-gi`) | Creates the cat's window and handles mouse clicks |
-| **Cairo** (`python3-gi-cairo`) | Draws the sprite frames, hearts and "z"s |
+| **Cairo** (`python3-gi-cairo`) | Draws the sprite frames, hearts, "z"s, anger marks and scratch marks |
 | **X11** | Mint's display system. It lets a program place and move a window anywhere on screen. (Wayland, the default on Ubuntu, does not allow that.) |
 | **Cinnamon compositor** | The part of the desktop that makes see-through windows possible |
 
@@ -153,6 +194,12 @@ The sprite-set HTML page had every PNG image packed inside it as encoded text.
 `extract_sprites.py` decoded them into 15 files in `sprites/`:
 
 `front, stare, blink, tail_flick, back, sit_left, sit_right, loaf, lick_0, lick_1, wipe, walk_0 … walk_3`
+
+A second sprite strip (`images/extra_sprites_strip.png`, nine 96×80 frames side by side) is cut into:
+
+`chew_0 … chew_2` (chewing paper, facing you) · `eat_r_0 … eat_r_2` / `eat_l_0 … eat_l_2` (eating from the bowl, right/left)
+
+The eating frames have their own left and right art, so those aren't mirrored.
 
 Most frames face right. The cat makes left-facing versions at runtime by mirroring them
 (walking left is the walk-right frames flipped). Each frame is enlarged with
@@ -186,7 +233,7 @@ Moving the cat means moving the whole window, which is how it walks across the s
 ### 5.4 Behaviour
 The cat is always in one **state**:
 
-`walk · sit · groom · flick (tail) · nap · stare · back · blink · held · fall`
+`walk · sit · groom · flick (tail) · nap · stare · back · blink · held · fall · eat · angry · chew · scratch · sulk`
 
 Each state lasts a random time. When it ends, the cat picks the next one by weighted chance:
 
@@ -196,7 +243,19 @@ Each state lasts a random time. When it ends, the cat picks the next one by weig
   stares. After that it ignores the mouse for 25 seconds, so it doesn't stare all the time.
 - **After petting:** it always lingers and looks at you for a moment.
 
-### 5.5 Your input
+### 5.5 Attention and tantrums
+- Every update, the cat checks whether the mouse has moved. If it moved in the last 3 minutes
+  you count as "here", and the `ignored` timer goes up.
+- Mood = how many of the thresholds (5, 10, 15 min) the timer has passed.
+- Once mood is above 0, every 40–80 seconds of being ignored it picks a **tantrum** suited
+  to its mood (angry stare / chew paper / scratch screen), walks over to below your pointer
+  (giving up after 12 s), then does it.
+- **Scratch marks** live in a second invisible window placed above the cat. Its input shape
+  is empty, so every click passes through it. Each swipe adds three claw lines that are drawn
+  quickly downward, stay for 25 s, and fade out over the last 4 s.
+- Any attention calls `attention()`, which resets the timer and mood to 0.
+
+### 5.6 Your input
 | Event | What happens in the code |
 |---|---|
 | Click (press and release without moving) | `pet()` → blink state + heart |
@@ -204,8 +263,9 @@ Each state lasts a random time. When it ends, the cat picks the next one by weig
 | Release after dragging | "fall" state; gravity pulls it down to the panel, then it sits |
 | Double-click | Follow mode: it walks toward the mouse's horizontal position for 20 s |
 | Right-click | A GTK pop-up menu |
+| Click a furious cat | First click: "sulk" (back turned). Second click: forgiven |
 
-### 5.6 What it remembers
+### 5.7 What it remembers
 Size and position are saved in `~/.config/desktop-cat/config.json`
 every 30 seconds and when it quits.
 A lock file in `/run/user/<id>/desktop-cat.lock` stops a second copy from starting.
@@ -217,8 +277,8 @@ A lock file in `/run/user/<id>/desktop-cat.lock` stops a second copy from starti
 | Path | What it is |
 |---|---|
 | `~/Desktop/Cat/cat.py` | The cat program (window, behaviour, drawing) |
-| `~/Desktop/Cat/sprites/` | The 15 frame images |
-| `~/Desktop/Cat/images/` | Preview GIFs shown at the top of this README (not used by the program) |
+| `~/Desktop/Cat/sprites/` | The 24 frame images the program uses |
+| `~/Desktop/Cat/images/` | Preview GIFs for this README, and `extra_sprites_strip.png` (source of the eating/chewing frames) |
 | `~/Desktop/Cat/extract_sprites.py` | One-time tool that pulled the frames out of the HTML page |
 | `~/Desktop/Cat/install.sh` | Installer (`--uninstall` removes it) |
 | `~/.config/autostart/desktop-cat.desktop` | Starts the cat at login |
@@ -241,6 +301,10 @@ These are at the top of `cat.py`. Restart the cat after editing.
 | `NOTICE_RADIUS` | 160 | How close (in px) the mouse must come before it notices |
 | `NOTICE_COOLDOWN` | 25 | Seconds before it notices the mouse again |
 | `TICK_MS` | 33 | Time between updates in ms (lower = smoother, uses slightly more CPU) |
+| `MOOD_AFTER` | 5, 10, 15 min | How long you can ignore it before it becomes annoyed / angry / furious |
+| `DEMAND_EVERY` | 40–80 s | Time between tantrums once it's cross |
+| `AWAY_AFTER` | 180 s | No mouse movement for this long = you're away, so it stops counting |
+| `SCRATCH_LIFE` | 25 s | How long scratch marks stay on screen |
 
 How often it does each activity is set in `choose_next()`. For example, raise the
 "nap" number for a lazier cat or the "walk" number for a busier one.
@@ -256,6 +320,8 @@ How often it does each activity is set in `choose_next()`. For example, raise th
 | "No sprites found" | Run `extract_sprites.py` (section 5.1) |
 | Hidden behind a fullscreen video or game | Normal: fullscreen apps sit above everything |
 | Cat is too small | Right-click → Size → 2× or 3× |
+| The cat is too needy | Raise `MOOD_AFTER` in `cat.py` (for example to 20, 40, 60 minutes) |
+| It's angry and won't calm down | Pet it twice, or right-click → Feed |
 | Doesn't work after switching to a Wayland session | The cat needs X11: pick "Cinnamon" (not Wayland) on the login screen |
 
 ---
@@ -264,4 +330,6 @@ How often it does each activity is set in `choose_next()`. For example, raise th
 - Walking and napping on top of open windows (needs `sudo apt install gir1.2-wnck-3.0`)
 - More than one cat
 - A tray icon for show/hide
+
+# IF YOU WANT ANY OTHER PET DO IT YOURSELF I AM NOT GONNA DO IT
 # desktopPet

@@ -3,6 +3,16 @@
 A pixel-art tabby cat that lives along the bottom of your screen on Linux Mint (Cinnamon, X11).
 It walks, sits, grooms, naps, stares at your mouse, and reacts when you pet it or pick it up.
 
+<p align="center">
+  <img src="images/walk_left.gif" alt="Cat walking left" width="240">
+  <img src="images/walk_right.gif" alt="Cat walking right" width="240">
+</p>
+<p align="center">
+  <img src="images/groom.gif" alt="Cat grooming" width="180">
+  <img src="images/stare.gif" alt="Cat staring with sparkly eyes" width="160">
+</p>
+<p align="center"><i>Walking · Grooming · Staring at you</i></p>
+
 ---
 
 ## 0. Setting it up on a new computer
@@ -208,6 +218,7 @@ A lock file in `/run/user/<id>/desktop-cat.lock` stops a second copy from starti
 |---|---|
 | `~/Desktop/Cat/cat.py` | The cat program (window, behaviour, drawing) |
 | `~/Desktop/Cat/sprites/` | The 15 frame images |
+| `~/Desktop/Cat/images/` | Preview GIFs shown at the top of this README (not used by the program) |
 | `~/Desktop/Cat/extract_sprites.py` | One-time tool that pulled the frames out of the HTML page |
 | `~/Desktop/Cat/install.sh` | Installer (`--uninstall` removes it) |
 | `~/.config/autostart/desktop-cat.desktop` | Starts the cat at login |

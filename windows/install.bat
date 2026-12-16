@@ -45,6 +45,14 @@ if errorlevel 1 (
   )
 )
 
+rem pystray gives the cat a tray icon. It's optional: without it there's just no icon.
+%PY% -c "import pystray" >nul 2>nul
+if errorlevel 1 (
+  echo Installing pystray for the tray icon...
+  %PY% -m pip install --user pystray
+  if errorlevel 1 echo Could not install pystray. The cat works, but without a tray icon.
+)
+
 %PY% desktop_cat.py --install
 if errorlevel 1 (
   echo Install failed, see the message above.

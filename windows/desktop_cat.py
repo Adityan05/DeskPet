@@ -5,7 +5,8 @@ The Linux version (../cat.py) uses GTK, which is awkward to install on Windows, 
 a separate port. It shares the sprite images in ../sprites and behaves the same way.
 
 Left-click: pet   ·   Drag: pick up and drop   ·   Double-click: follow the mouse
-Right-click: menu (mood, pet, feed, nap, sit, size, start at login, quit)
+Right-click: menu (mood, pet, feed, nap, sit, size, climb on windows, hide, start at login, quit)
+Tray icon: show / hide the cat, feed it, quit (needs pystray)
 
     python desktop_cat.py              run the cat
     python desktop_cat.py --install    Start Menu shortcut + start at login, then run it
@@ -15,10 +16,12 @@ import ctypes
 import json
 import math
 import os
+import queue
 import random
 import signal
 import subprocess
 import sys
+import threading
 import time
 import tkinter as tk
 
@@ -26,6 +29,10 @@ try:
     from PIL import Image, ImageOps, ImageTk
 except ImportError:
     sys.exit("Desktop Cat needs Pillow. Install it with:  python -m pip install pillow")
+try:
+    import pystray          # tray icon; optional
+except Exception:           # ImportError, or no tray backend on this system
+    pystray = None
 
 IS_WINDOWS = sys.platform == "win32"
 
@@ -47,6 +54,7 @@ FOLLOW_SPEED = 2.2
 GRAVITY = 1.2
 NOTICE_RADIUS = 160       # px: how close the mouse must be for the cat to notice it
 NOTICE_COOLDOWN = 25.0    # s between "oh, a cursor!" moments
+WINDOW_POLL_TICKS = 2     # look at the open windows every this many ticks
 
 # Attention. Ignored time only counts while you're at the computer (mouse moved recently).
 # Mood: 0 happy -> 1 annoyed (angry stares) -> 2 angry (+ eats your "application")
@@ -125,6 +133,18 @@ if IS_WINDOWS:
     kernel32.CreateMutexW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR]
     kernel32.CreateMutexW.restype = wintypes.HANDLE
 
+    dwmapi = ctypes.WinDLL("dwmapi")
+    WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    user32.EnumWindows.argtypes = [WNDENUMPROC, wintypes.LPARAM]
+    for _name in ("IsWindowVisible", "IsIconic", "IsZoomed", "GetWindowTextLengthW"):
+        getattr(user32, _name).argtypes = [wintypes.HWND]
+    user32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+    dwmapi.DwmGetWindowAttribute.argtypes = [wintypes.HWND, wintypes.DWORD, ctypes.c_void_p,
+                                             wintypes.DWORD]
+    dwmapi.DwmGetWindowAttribute.restype = ctypes.c_long
+
 GWL_EXSTYLE = -20
 WS_EX_TRANSPARENT = 0x00000020   # clicks go through the whole window
 WS_EX_TOOLWINDOW = 0x00000080    # not in Alt+Tab
@@ -179,6 +199,48 @@ def workarea_at(root, x, y):
             r = info.rcWork
             return Area(r.left, r.top, r.right - r.left, r.bottom - r.top)
     return Area(0, 0, root.winfo_screenwidth(), root.winfo_screenheight())
+
+
+SKIP_CLASSES = {"Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"}
+
+
+def open_windows():
+    """Open app windows, topmost first: (hwnd, x, y, width, height) of their visible part."""
+    if not IS_WINDOWS:
+        return []
+    me = os.getpid()
+    out = []
+
+    def visit(hwnd, _):
+        try:
+            if not user32.IsWindowVisible(hwnd) or user32.IsIconic(hwnd) or user32.IsZoomed(hwnd):
+                return True
+            if user32.GetWindowLongW(hwnd, GWL_EXSTYLE) & WS_EX_TOOLWINDOW:
+                return True
+            if not user32.GetWindowTextLengthW(hwnd):
+                return True
+            pid = wintypes.DWORD()
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            if pid.value == me:
+                return True
+            cloaked = ctypes.c_int(0)      # hidden Store apps and windows on other desktops
+            if dwmapi.DwmGetWindowAttribute(hwnd, 14, ctypes.byref(cloaked), 4) == 0 and cloaked.value:
+                return True
+            name = ctypes.create_unicode_buffer(64)
+            user32.GetClassNameW(hwnd, name, 64)
+            if name.value in SKIP_CLASSES:
+                return True
+            r = wintypes.RECT()            # the visible frame, without the invisible resize border
+            if dwmapi.DwmGetWindowAttribute(hwnd, 9, ctypes.byref(r), ctypes.sizeof(r)) != 0:
+                user32.GetWindowRect(hwnd, ctypes.byref(r))
+            if r.right - r.left >= 50 and r.bottom - r.top >= 50:
+                out.append((hwnd, r.left, r.top, r.right - r.left, r.bottom - r.top))
+        except OSError:
+            pass
+        return True
+
+    user32.EnumWindows(WNDENUMPROC(visit), 0)
+    return out
 
 
 def single_instance():
@@ -278,6 +340,73 @@ def draw_sprite(canvas, pattern, x, y, px, colour, tag="fx"):
         canvas.create_rectangle(x + (i - 1) * px, y + (j - 1) * px, x + (i + 2) * px,
                                 y + (j + 2) * px, fill=OUTLINE, outline="", width=0, tags=tag)
     draw_pixels(canvas, cells, x, y, px, colour, tag)
+
+
+def tray_image():
+    """A square copy of the face-on sprite for the tray."""
+    img = Image.open(os.path.join(SPRITES, "front.png")).convert("RGBA")
+    side = max(img.size)
+    square = Image.new("RGBA", (side, side), (0, 0, 0, 0))
+    square.paste(img, ((side - img.width) // 2, (side - img.height) // 2))
+    return square.resize((64, 64), Image.NEAREST)
+
+
+class Tray:
+    """Tray icon: hide or show the cat, feed it, quit. pystray runs it in its own thread,
+    so clicks are queued here and handled by the cat's own loop (Tk isn't thread-safe)."""
+
+    def __init__(self, cat):
+        self.cat = cat
+        self.todo = queue.SimpleQueue()
+        self.icon = None
+        if pystray is None:
+            return
+        say = lambda what: (lambda: self.todo.put(what))   # noqa: E731
+        menu = pystray.Menu(
+            pystray.MenuItem(lambda _item: "Show the cat" if cat.hidden else "Hide the cat",
+                             say("toggle"), default=True),     # default = left-click
+            pystray.MenuItem("Feed", say("feed")),
+            pystray.Menu.SEPARATOR,
+            pystray.MenuItem("Quit", say("quit")))
+        try:
+            self.icon = pystray.Icon("desktop-cat", tray_image(), "Desktop Cat", menu)
+            threading.Thread(target=self.icon.run, daemon=True).start()
+        except Exception as e:      # no tray on this system: carry on without one
+            print("Desktop Cat: no tray icon:", e, file=sys.stderr)
+            self.icon = None
+
+    @property
+    def available(self):
+        return self.icon is not None
+
+    def poll(self):
+        while True:
+            try:
+                what = self.todo.get_nowait()
+            except queue.Empty:
+                return
+            if what == "toggle":
+                self.cat.set_hidden(not self.cat.hidden)
+            elif what == "feed":
+                self.cat.set_hidden(False)
+                self.cat.feed()
+            elif what == "quit":
+                self.cat.quit()
+                return
+
+    def update(self):
+        if self.icon is not None:
+            try:
+                self.icon.update_menu()
+            except Exception:
+                pass
+
+    def stop(self):
+        if self.icon is not None:
+            try:
+                self.icon.stop()
+            except Exception:
+                pass
 
 
 class ScratchLayer:
@@ -420,6 +549,16 @@ class Cat:
         self.scratches = ScratchLayer(root)
         self.swipe_acc = 0
 
+        # climbing on windows
+        self.can_climb = IS_WINDOWS
+        self.climb = bool(self.cfg.get("climb", True))
+        self.windows, self.win_by_id = [], {}
+        self.perch = None            # hwnd of the window the cat stands on; None = the taskbar
+        self.perch_wx = 0            # that window's x last tick, to ride along when it moves
+
+        self.hidden = False
+        self.tray = Tray(self)
+
         self.place()
         add_ex_style(root, WS_EX_TOOLWINDOW)
         self.set_state("sit", 2.0)
@@ -503,13 +642,14 @@ class Cat:
             self.start_act("scratch")       # furious: glare, then go for the screen
             return
         e = self.energy
+        high = self.perch is not None            # cats love a high spot for a nap
         options = [
             ("walk",  40 * e,           lambda: random.uniform(3, 9)),
             ("sit",   20,               lambda: random.uniform(3, 8)),
             ("flick", 8,                lambda: 1.3),
             ("groom", 14,               lambda: random.uniform(4, 9)),
-            ("nap",   (4 + 30 * (1 - e)) * (self.mood() < 2),  # too cross to sleep
-                      lambda: random.uniform(25, 70)),
+            ("nap",   (4 + 30 * (1 - e)) * (self.mood() < 2) * (1.8 if high else 1),
+                      lambda: random.uniform(25, 70)),          # too cross to sleep
             ("stare", 6,                lambda: random.uniform(3, 6)),
             ("back",  5,                lambda: random.uniform(3, 7)),
         ]
@@ -593,19 +733,32 @@ class Cat:
     def step(self):
         dt = TICK_MS / 1000.0
         self.clock += TICK_MS
+        self.tray.poll()
+        if self.hidden:          # tucked away in the tray: nothing happens, and no grudges
+            return
         self.notice_cool = max(0.0, self.notice_cool - dt)
         area = self.workarea()
         left, right = area.x, area.x + area.width - self.win_w
         ground = area.y + area.height - self.win_h
         self.track_attention(dt)
         self.scratches.tick(time.monotonic())
+        if (self.clock // TICK_MS) % WINDOW_POLL_TICKS == 0:
+            self.refresh_windows()
+        if self.perch is not None and self.state not in ("held", "fall"):
+            walkable = self.ride_perch(area)
+            if walkable:
+                left, right = walkable
 
         if self.state == "held":
             pass
         elif self.state == "fall":
+            feet = self.y + self.win_h
             self.vy += GRAVITY * self.scale
             self.y += self.vy
-            if self.y >= ground:
+            win = self.landing(self.x + self.win_w / 2, feet, self.y + self.win_h)
+            if win:
+                self.land_on(win)
+            elif self.y >= ground:
                 self.y, self.vy = ground, 0.0
                 self.set_state("sit", random.uniform(1.5, 3))
         elif self.following:
@@ -615,11 +768,14 @@ class Cat:
                 self.following = False
                 self.set_state("sit", 3)
         else:
-            self.y = ground  # stay on the floor even if the taskbar or resolution changes
+            if self.perch is None:
+                self.y = ground  # stay on the floor even if the taskbar or resolution changes
             self.state_time -= dt
             if self.demand:                          # marching over to you, tail up
                 self.demand_walk -= dt
-                if self.walk_to_pointer(left, right, FOLLOW_SPEED) or self.demand_walk <= 0:
+                if self.perch is not None and self.off_edge_toward_pointer(left, right):
+                    self.step_off()                  # you're over there: hop down
+                elif self.walk_to_pointer(left, right, FOLLOW_SPEED) or self.demand_walk <= 0:
                     self.start_act(self.demand)
             elif self.state == "scratch":
                 self.swipe_acc += TICK_MS
@@ -631,7 +787,10 @@ class Cat:
                 self.energy = max(0.0, self.energy - 0.0015)
                 if self.x <= left or self.x >= right:
                     self.x = min(max(self.x, left), right)
-                    self.facing = -self.facing
+                    if self.perch is not None and random.random() < 0.35:
+                        self.step_off()              # end of the window: hop down
+                    else:
+                        self.facing = -self.facing
             elif self.state == "nap":
                 self.energy = min(1.0, self.energy + 0.0012)
                 self.zzz_acc += dt
@@ -644,6 +803,8 @@ class Cat:
             if self.state_time <= 0 and not self.demand:
                 self.choose_next()
 
+        if self.state == "fall":
+            left, right = area.x, area.x + area.width - self.win_w
         if self.state != "held":
             self.x = min(max(self.x, left), right)
 
@@ -674,11 +835,127 @@ class Cat:
                 self.set_state("stare", random.uniform(3, 6))
 
     def do_follow(self, left, right):
+        if self.perch is not None and self.off_edge_toward_pointer(left, right):
+            self.step_off()
+            return
         if not self.walk_to_pointer(left, right, FOLLOW_SPEED):
             if self.state != "walk":
                 self.set_state("walk", 999)
         elif self.state != "stare":
             self.set_state("stare", 999)
+
+    # ---------- climbing on windows ----------
+
+    def refresh_windows(self):
+        self.windows = self.list_windows() if self.climb else []   # topmost first
+        self.win_by_id = {w[0]: w for w in self.windows}
+
+    def perch_range(self, win):
+        """Cat x positions (window left edge) that keep its middle on top of this window."""
+        _, wx, _, ww, _ = win
+        m = 16 * self.scale
+        return wx - self.win_w / 2 + m, wx + ww - self.win_w / 2 - m
+
+    def top_free(self, win, cx):
+        """True if the cat can stand on this window's top edge at screen x = cx."""
+        wid, wx, wy, ww, _ = win
+        if not wx <= cx <= wx + ww:
+            return False
+        lo, hi = self.perch_range(win)
+        area = self.workarea()
+        if lo > hi or wy - self.win_h < area.y or wy >= area.y + area.height:
+            return False    # too narrow, no room above it (maximised), or behind the panel
+        spots = ((cx, wy + 2), (cx, wy - 20 * self.scale))   # the edge, and where the cat sits
+        for other in self.windows:                           # windows stacked above this one
+            if other[0] == wid:
+                return True
+            _, ox, oy, ow, oh = other
+            if any(ox <= x <= ox + ow and oy <= y <= oy + oh for x, y in spots):
+                return False
+        return False
+
+    def landing(self, cx, feet_from, feet_to):
+        """The highest window top the cat's feet pass while dropping from feet_from to feet_to."""
+        best = None
+        for win in self.windows:
+            if feet_from < win[2] <= feet_to and self.top_free(win, cx):
+                if best is None or win[2] < best[2]:
+                    best = win
+        return best
+
+    def land_on(self, win):
+        self.perch, self.perch_wx = win[0], win[1]
+        self.y, self.vy = win[2] - self.win_h, 0.0
+        self.set_state("sit", random.uniform(1.5, 3))
+
+    def drop(self):
+        """Lose the floor: fall to whatever is below (another window or the panel)."""
+        self.perch = None
+        self.vy = 0.0
+        self.set_state("fall", 999)
+
+    def step_off(self):
+        self.x += self.facing * 20 * self.scale      # paws over the edge
+        self.drop()
+
+    def ride_perch(self, area):
+        """Stay on the window under the cat as it moves. Returns the walkable range, or None."""
+        win = self.win_by_id.get(self.perch)
+        if win is None:                              # closed, minimised, other workspace
+            self.drop()
+            return None
+        self.x += win[1] - self.perch_wx             # the window was dragged: ride along
+        self.perch_wx = win[1]
+        self.y = win[2] - self.win_h
+        lo, hi = self.perch_range(win)
+        lo, hi = max(lo, area.x), min(hi, area.x + area.width - self.win_w)
+        self.x = min(max(self.x, lo), hi)
+        if lo > hi or not self.top_free(win, self.x + self.win_w / 2):
+            self.drop()                              # covered by another window, or too small
+            return None
+        return lo, hi
+
+    def off_edge_toward_pointer(self, left, right):
+        """Perched at the end of a window while the mouse is well past it."""
+        px, _ = self.pointer()
+        target = px - self.win_w / 2
+        s = self.scale
+        return ((target < left - 30 * s and self.x <= left + 12 * s)
+                or (target > right + 30 * s and self.x >= right - 12 * s))
+
+    def set_climb(self, on):
+        self.climb = on
+        self.cfg["climb"] = on
+        save_config(self.cfg)
+        if not on:
+            self.refresh_windows()
+            if self.perch is not None:
+                self.drop()
+
+    def list_windows(self):
+        return open_windows()
+
+    # ---------- hiding in the tray ----------
+
+    def set_hidden(self, hidden):
+        if hidden == self.hidden:
+            return
+        self.hidden = hidden
+        if hidden:
+            self.press, self.dragging = None, False
+            if self.state == "held":
+                self.drop()
+            self.scratches.visible = False
+            self.scratches.marks = []
+            self.scratches.win.withdraw()
+            self.root.withdraw()
+        else:
+            self.root.deiconify()
+            self.root.attributes("-topmost", True)
+            add_ex_style(self.root, WS_EX_TOOLWINDOW)
+            self.placed = None
+            self.place()
+        self.tray.update()
 
     # ---------- interaction ----------
 
@@ -720,6 +997,7 @@ class Cat:
             self.dragging = True
             self.following = False
             self.attention()
+            self.perch = None
             self.set_state("held", 999)
         if self.dragging:
             self.x = ev.x_root - ox
@@ -760,11 +1038,19 @@ class Cat:
                                       command=lambda s=s: self.set_scale(s))
         menu.add_cascade(label="Size", menu=size_menu)
 
+        if self.can_climb:
+            self.climb_var = tk.BooleanVar(value=self.climb)
+            menu.add_checkbutton(label="Climb on windows", variable=self.climb_var,
+                                 command=lambda: self.set_climb(self.climb_var.get()))
+
         if IS_WINDOWS:
             self.login_var = tk.BooleanVar(value=autostart_enabled())
             menu.add_checkbutton(label="Start at login", variable=self.login_var,
                                  command=lambda: set_autostart(self.login_var.get()))
         menu.add_separator()
+        if self.tray.available:
+            menu.add_command(label="Hide (tray icon brings it back)",
+                             command=lambda: self.set_hidden(True))
         menu.add_command(label="Quit", command=self.quit)
         try:
             self.root.focus_force()     # lets the menu close when you click elsewhere
@@ -809,6 +1095,7 @@ class Cat:
 
     def quit(self):
         self.save_position()
+        self.tray.stop()
         self.root.destroy()
 
     # ---------- drawing ----------

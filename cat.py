@@ -2,15 +2,19 @@
 """Desktop Cat: a little tabby that lives on your Linux desktop (X11, GTK 3).
 
 Left-click: pet   ·   Drag: pick up and drop   ·   Double-click: follow the mouse
-Right-click: menu (nap, sit, size, start at login, quit)
+Right-click: menu (nap, sit, size, climb on windows, hide, start at login, quit)
+Tray icon: show / hide the cat, feed it, quit
 """
 import fcntl
 import json
 import math
 import os
 import random
+import shutil
 import signal
+import subprocess
 import sys
+import warnings
 
 import cairo
 import gi
@@ -19,12 +23,25 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, GLib, Gtk  # noqa: E402
 
+try:    # lists open windows, so the cat can climb on them (gir1.2-wnck-3.0)
+    gi.require_version("Wnck", "3.0")
+    from gi.repository import Wnck  # noqa: E402
+except (ValueError, ImportError):
+    Wnck = None
+try:    # tray icon (gir1.2-ayatanaappindicator3-0.1); falls back to Gtk.StatusIcon
+    gi.require_version("AyatanaAppIndicator3", "0.1")
+    from gi.repository import AyatanaAppIndicator3 as AppIndicator  # noqa: E402
+except (ValueError, ImportError):
+    AppIndicator = None
+XPROP = shutil.which("xprop")
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 SPRITES = os.path.join(HERE, "sprites")
 CONFIG_DIR = os.path.join(GLib.get_user_config_dir(), "desktop-cat")
 CONFIG_FILE = os.path.join(CONFIG_DIR, "config.json")
 AUTOSTART_FILE = os.path.join(GLib.get_user_config_dir(), "autostart", "desktop-cat.desktop")
 LOCK_FILE = os.path.join(GLib.get_user_runtime_dir(), "desktop-cat.lock")
+TRAY_ICON = os.path.join(GLib.get_user_cache_dir(), "desktop-cat", "tray.png")
 
 TICK_MS = 33              # ~30 updates a second
 BASE_W, BASE_H = 96, 100  # logical canvas: widest frame + room above for hearts / zzz
@@ -150,6 +167,55 @@ def overlay_window(win):
     visual = win.get_screen().get_rgba_visual()
     if visual is not None:
         win.set_visual(visual)
+
+
+def make_tray_icon():
+    """A square copy of the face-on sprite: tray icons look squashed otherwise."""
+    src = cairo.ImageSurface.create_from_png(os.path.join(SPRITES, "front.png"))
+    side = max(src.get_width(), src.get_height())
+    out = cairo.ImageSurface(cairo.FORMAT_ARGB32, side, side)
+    cr = cairo.Context(out)
+    cr.set_source_surface(src, (side - src.get_width()) // 2, (side - src.get_height()) // 2)
+    cr.paint()
+    os.makedirs(os.path.dirname(TRAY_ICON), exist_ok=True)
+    out.write_to_png(TRAY_ICON)
+    return TRAY_ICON
+
+
+class Tray:
+    """Tray icon: hide or show the cat, feed it, quit."""
+
+    def __init__(self, cat):
+        self.cat = cat
+        self.menu = Gtk.Menu()
+        self.toggle = Gtk.MenuItem(label="Hide the cat")
+        self.toggle.connect("activate", lambda *_: cat.set_hidden(not cat.hidden))
+        feed = Gtk.MenuItem(label="Feed")
+        feed.connect("activate", lambda *_: (cat.set_hidden(False), cat.feed()))
+        quit_item = Gtk.MenuItem(label="Quit")
+        quit_item.connect("activate", lambda *_: cat.quit())
+        for mi in (self.toggle, feed, Gtk.SeparatorMenuItem(), quit_item):
+            self.menu.append(mi)
+        self.menu.show_all()
+        icon = make_tray_icon()
+        if AppIndicator is not None:
+            self.indicator = AppIndicator.Indicator.new(
+                "desktop-cat", icon, AppIndicator.IndicatorCategory.APPLICATION_STATUS)
+            self.indicator.set_title("Desktop Cat")
+            self.indicator.set_menu(self.menu)
+            self.indicator.set_secondary_activate_target(self.toggle)   # middle-click
+            self.indicator.set_status(AppIndicator.IndicatorStatus.ACTIVE)
+        else:
+            with warnings.catch_warnings():       # StatusIcon is deprecated, but works
+                warnings.simplefilter("ignore")
+                self.status = Gtk.StatusIcon.new_from_file(icon)
+                self.status.set_tooltip_text("Desktop Cat")
+            self.status.connect("activate", lambda *_: cat.set_hidden(not cat.hidden))
+            self.status.connect("popup-menu", lambda icon, button, t: self.menu.popup(
+                None, None, Gtk.StatusIcon.position_menu, icon, button, t))
+
+    def update(self):
+        self.toggle.set_label("Show the cat" if self.cat.hidden else "Hide the cat")
 
 
 class ScratchLayer(Gtk.Window):
@@ -283,6 +349,19 @@ class Cat(Gtk.Window):
         self.scratches = ScratchLayer()
         self.swipe_acc = 0
 
+        # climbing on windows
+        self.wnck = Wnck.Screen.get_default() if Wnck else None
+        if self.wnck is not None:
+            self.wnck.force_update()
+        self.can_climb = self.wnck is not None
+        self.climb = bool(self.cfg.get("climb", True))
+        self.windows, self.win_by_id, self.extents = [], {}, {}
+        self.perch = None            # id of the window the cat stands on; None = the panel
+        self.perch_wx = 0            # that window's x last tick, to ride along when it moves
+
+        self.hidden = False
+        self.tray = Tray(self)
+
         self.move(int(self.x), int(self.y))
         self.set_state("sit", 2.0)
         GLib.timeout_add(TICK_MS, self.tick)
@@ -377,13 +456,14 @@ class Cat(Gtk.Window):
             self.start_act("scratch")       # furious: glare, then go for the screen
             return
         e = self.energy
+        high = self.perch is not None            # cats love a high spot for a nap
         options = [
             ("walk",  40 * e,           lambda: random.uniform(3, 9)),
             ("sit",   20,               lambda: random.uniform(3, 8)),
             ("flick", 8,                lambda: 1.3),
             ("groom", 14,               lambda: random.uniform(4, 9)),
-            ("nap",   (4 + 30 * (1 - e)) * (self.mood() < 2),  # too cross to sleep
-                      lambda: random.uniform(25, 70)),
+            ("nap",   (4 + 30 * (1 - e)) * (self.mood() < 2) * (1.8 if high else 1),
+                      lambda: random.uniform(25, 70)),          # too cross to sleep
             ("stare", 6,                lambda: random.uniform(3, 6)),
             ("back",  5,                lambda: random.uniform(3, 7)),
         ]
@@ -461,19 +541,30 @@ class Cat(Gtk.Window):
     def tick(self):
         dt = TICK_MS / 1000.0
         self.clock += TICK_MS
+        if self.hidden:          # tucked away in the tray: nothing happens, and no grudges
+            return True
         self.notice_cool = max(0.0, self.notice_cool - dt)
         area = self.workarea()
         left, right = area.x, area.x + area.width - self.win_w
         ground = self.ground_y()
         self.track_attention(dt)
         self.scratches.tick(GLib.get_monotonic_time() / 1e6)
+        self.refresh_windows()
+        if self.perch is not None and self.state not in ("held", "fall"):
+            walkable = self.ride_perch(area)
+            if walkable:
+                left, right = walkable
 
         if self.state == "held":
             pass
         elif self.state == "fall":
+            feet = self.y + self.win_h
             self.vy += GRAVITY * self.scale
             self.y += self.vy
-            if self.y >= ground:
+            win = self.landing(self.x + self.win_w / 2, feet, self.y + self.win_h)
+            if win:
+                self.land_on(win)
+            elif self.y >= ground:
                 self.y, self.vy = ground, 0.0
                 self.set_state("sit", random.uniform(1.5, 3))
         elif self.following:
@@ -483,11 +574,14 @@ class Cat(Gtk.Window):
                 self.following = False
                 self.set_state("sit", 3)
         else:
-            self.y = ground  # stay on the floor even if the panel or resolution changes
+            if self.perch is None:
+                self.y = ground  # stay on the floor even if the panel or resolution changes
             self.state_time -= dt
             if self.demand:                          # marching over to you, tail up
                 self.demand_walk -= dt
-                if self.walk_to_pointer(left, right, FOLLOW_SPEED) or self.demand_walk <= 0:
+                if self.perch is not None and self.off_edge_toward_pointer(left, right):
+                    self.step_off()                  # you're over there: hop down
+                elif self.walk_to_pointer(left, right, FOLLOW_SPEED) or self.demand_walk <= 0:
                     self.start_act(self.demand)
             elif self.state == "scratch":
                 self.swipe_acc += TICK_MS
@@ -499,7 +593,10 @@ class Cat(Gtk.Window):
                 self.energy = max(0.0, self.energy - 0.0015)
                 if self.x <= left or self.x >= right:
                     self.x = min(max(self.x, left), right)
-                    self.facing = -self.facing
+                    if self.perch is not None and random.random() < 0.35:
+                        self.step_off()              # end of the window: hop down
+                    else:
+                        self.facing = -self.facing
             elif self.state == "nap":
                 self.energy = min(1.0, self.energy + 0.0012)
                 self.zzz_acc += dt
@@ -512,6 +609,8 @@ class Cat(Gtk.Window):
             if self.state_time <= 0 and not self.demand:
                 self.choose_next()
 
+        if self.state == "fall":
+            left, right = area.x, area.x + area.width - self.win_w
         self.x = min(max(self.x, left), right)
 
         names, ms = ANIMS[self.state]
@@ -545,11 +644,161 @@ class Cat(Gtk.Window):
                 self.set_state("stare", random.uniform(3, 6))
 
     def do_follow(self, left, right):
+        if self.perch is not None and self.off_edge_toward_pointer(left, right):
+            self.step_off()
+            return
         if not self.walk_to_pointer(left, right, FOLLOW_SPEED):
             if self.state != "walk":
                 self.set_state("walk", 999)
         elif self.state != "stare":
             self.set_state("stare", 999)
+
+    # ---------- climbing on windows ----------
+
+    def refresh_windows(self):
+        self.windows = self.list_windows() if self.climb else []   # topmost first
+        self.win_by_id = {w[0]: w for w in self.windows}
+
+    def perch_range(self, win):
+        """Cat x positions (window left edge) that keep its middle on top of this window."""
+        _, wx, _, ww, _ = win
+        m = 16 * self.scale
+        return wx - self.win_w / 2 + m, wx + ww - self.win_w / 2 - m
+
+    def top_free(self, win, cx):
+        """True if the cat can stand on this window's top edge at screen x = cx."""
+        wid, wx, wy, ww, _ = win
+        if not wx <= cx <= wx + ww:
+            return False
+        lo, hi = self.perch_range(win)
+        area = self.workarea()
+        if lo > hi or wy - self.win_h < area.y or wy >= area.y + area.height:
+            return False    # too narrow, no room above it (maximised), or behind the panel
+        spots = ((cx, wy + 2), (cx, wy - 20 * self.scale))   # the edge, and where the cat sits
+        for other in self.windows:                           # windows stacked above this one
+            if other[0] == wid:
+                return True
+            _, ox, oy, ow, oh = other
+            if any(ox <= x <= ox + ow and oy <= y <= oy + oh for x, y in spots):
+                return False
+        return False
+
+    def landing(self, cx, feet_from, feet_to):
+        """The highest window top the cat's feet pass while dropping from feet_from to feet_to."""
+        best = None
+        for win in self.windows:
+            if feet_from < win[2] <= feet_to and self.top_free(win, cx):
+                if best is None or win[2] < best[2]:
+                    best = win
+        return best
+
+    def land_on(self, win):
+        self.perch, self.perch_wx = win[0], win[1]
+        self.y, self.vy = win[2] - self.win_h, 0.0
+        self.set_state("sit", random.uniform(1.5, 3))
+
+    def drop(self):
+        """Lose the floor: fall to whatever is below (another window or the panel)."""
+        self.perch = None
+        self.vy = 0.0
+        self.set_state("fall", 999)
+
+    def step_off(self):
+        self.x += self.facing * 20 * self.scale      # paws over the edge
+        self.drop()
+
+    def ride_perch(self, area):
+        """Stay on the window under the cat as it moves. Returns the walkable range, or None."""
+        win = self.win_by_id.get(self.perch)
+        if win is None:                              # closed, minimised, other workspace
+            self.drop()
+            return None
+        self.x += win[1] - self.perch_wx             # the window was dragged: ride along
+        self.perch_wx = win[1]
+        self.y = win[2] - self.win_h
+        lo, hi = self.perch_range(win)
+        lo, hi = max(lo, area.x), min(hi, area.x + area.width - self.win_w)
+        self.x = min(max(self.x, lo), hi)
+        if lo > hi or not self.top_free(win, self.x + self.win_w / 2):
+            self.drop()                              # covered by another window, or too small
+            return None
+        return lo, hi
+
+    def off_edge_toward_pointer(self, left, right):
+        """Perched at the end of a window while the mouse is well past it."""
+        px, _ = self.pointer()
+        target = px - self.win_w / 2
+        s = self.scale
+        return ((target < left - 30 * s and self.x <= left + 12 * s)
+                or (target > right + 30 * s and self.x >= right - 12 * s))
+
+    def set_climb(self, on):
+        self.climb = on
+        self.cfg["climb"] = on
+        save_config(self.cfg)
+        if not on:
+            self.refresh_windows()
+            if self.perch is not None:
+                self.drop()
+
+    def list_windows(self):
+        """Open app windows, topmost first: (id, x, y, width, height) of their visible part."""
+        screen = self.wnck
+        if screen is None:
+            return []
+        ws = screen.get_active_workspace()
+        sf = self.get_scale_factor() or 1
+        out = []
+        for w in reversed(screen.get_windows_stacked() or []):
+            if w.get_window_type() not in (Wnck.WindowType.NORMAL, Wnck.WindowType.DIALOG):
+                continue
+            if w.is_minimized() or w.is_shaded() or w.is_fullscreen() or w.is_skip_tasklist():
+                continue
+            if (ws is not None and not w.is_visible_on_workspace(ws)) or w.get_pid() == os.getpid():
+                continue
+            x, y, ww, wh = w.get_geometry()
+            el, er, et, eb = self.frame_extents(w.get_xid(), ww, wh)
+            out.append((w.get_xid(), (x + el) / sf, (y + et) / sf,
+                        (ww - el - er) / sf, (wh - et - eb) / sf))
+        return out
+
+    def frame_extents(self, xid, w, h):
+        """Invisible shadow around windows that draw their own title bar (GTK header bars)."""
+        cached = self.extents.get(xid)
+        if cached and (cached[1] == (w, h) or self.clock - cached[2] < 2000):
+            return cached[0]
+        ext = (0, 0, 0, 0)
+        if XPROP:
+            try:
+                out = subprocess.run([XPROP, "-id", str(xid), "_GTK_FRAME_EXTENTS"],
+                                     capture_output=True, text=True, timeout=0.5).stdout
+                if "=" in out:
+                    vals = tuple(int(v) for v in out.split("=", 1)[1].split(","))
+                    if len(vals) == 4:
+                        ext = vals
+            except (OSError, ValueError, subprocess.SubprocessError):
+                pass
+        self.extents[xid] = (ext, (w, h), self.clock)
+        return ext
+
+    # ---------- hiding in the tray ----------
+
+    def set_hidden(self, hidden):
+        if hidden == self.hidden:
+            return
+        self.hidden = hidden
+        if hidden:
+            self.press, self.dragging = None, False
+            if self.state == "held":
+                self.drop()
+            self.scratches.hide()
+            self.hide()
+        else:
+            self.show()
+            self.set_keep_above(True)    # the window manager forgets these when hidden
+            self.stick()
+            self.last_mask_key = None
+        self.tray.update()
 
     # ---------- interaction ----------
 
@@ -596,6 +845,7 @@ class Cat(Gtk.Window):
             self.dragging = True
             self.following = False
             self.attention()
+            self.perch = None
             self.set_state("held", 999)
         if self.dragging:
             self.x = ev.x_root - ox
@@ -652,12 +902,19 @@ class Cat(Gtk.Window):
         size_item.set_submenu(size_menu)
         menu.append(size_item)
 
+        if self.can_climb:
+            climb = Gtk.CheckMenuItem(label="Climb on windows")
+            climb.set_active(self.climb)
+            climb.connect("toggled", lambda w: self.set_climb(w.get_active()))
+            menu.append(climb)
+
         login = Gtk.CheckMenuItem(label="Start at login")
         login.set_active(os.path.exists(AUTOSTART_FILE))
         login.connect("toggled", lambda w: self.set_autostart(w.get_active()))
         menu.append(login)
 
         menu.append(Gtk.SeparatorMenuItem())
+        item("Hide (tray icon brings it back)", lambda: self.set_hidden(True))
         item("Quit", self.quit)
         menu.show_all()
         menu.attach_to_widget(self)

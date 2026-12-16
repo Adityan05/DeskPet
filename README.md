@@ -1,7 +1,10 @@
 # Desktop Cat 🐈
 
-A pixel-art tabby cat that lives along the bottom of your screen on Linux Mint (Cinnamon, X11).
+A pixel-art tabby cat that lives along the bottom of your screen on Linux Mint (Cinnamon, X11)
+and on **Windows 10/11** (see [Setting it up on Windows](#setting-it-up-on-windows)).
 It walks, sits, grooms, naps, stares at your mouse, and reacts when you pet it or pick it up.
+**Drop it onto an open window** and it walks and naps on top of it. It also has a
+**tray icon** so you can hide it and bring it back.
 **Ignore it for too long and it gets cross:** it glares at you, eats your work, and scratches your screen.
 
 <p align="center">
@@ -57,6 +60,16 @@ sudo apt install python3 python3-gi python3-gi-cairo gir1.2-gtk-3.0
 On Fedora: `sudo dnf install python3-gobject python3-cairo gtk3`
 On Arch: `sudo pacman -S python-gobject python-cairo gtk3`
 
+Optional extras, both already on Linux Mint:
+
+```bash
+sudo apt install gir1.2-wnck-3.0 gir1.2-ayatanaappindicator3-0.1
+```
+
+`gir1.2-wnck-3.0` lets the cat stand on top of your windows. `gir1.2-ayatanaappindicator3-0.1`
+gives it a modern tray icon; without it the cat uses GTK's older tray icon.
+Without Wnck the cat stays on the panel and everything else works the same.
+
 **4. Try the cat once.** Open a terminal in the folder and run:
 
 ```bash
@@ -91,7 +104,56 @@ Zip the folder and send it. Leave out nothing except `__pycache__` if it exists:
 cd ~/Desktop && zip -r DesktopCat.zip Cat -x "Cat/__pycache__/*"
 ```
 
-They unzip it and follow the steps above.
+They unzip it and follow the steps above (or the Windows steps below).
+
+### Setting it up on Windows
+
+The Windows version lives in the `windows/` folder. It uses the same `sprites/` folder and
+does everything the Linux cat does. Nothing in it changes the Linux files.
+
+**What you need**
+- **Windows 10 or 11.**
+- **Python 3.7 or newer** from [python.org](https://www.python.org/downloads/).
+  In the installer, tick **"Add python.exe to PATH"**. Leave "tcl/tk and IDLE" ticked
+  (it is by default): the cat's window needs it.
+
+**Steps**
+
+**1. Copy the folder.** Put the whole `Cat` folder somewhere it will stay, for example
+`C:\Users\<you>\Apps\Cat`. It must have `sprites\` and `windows\` side by side.
+
+**2. Run the installer.** Open `Cat\windows` and double-click **`install.bat`**. It:
+- checks that Python is installed,
+- installs **Pillow** (images) and **pystray** (tray icon) with `pip`,
+- adds **Desktop Cat** to the Start Menu,
+- makes it start when you log in,
+- starts the cat.
+
+**3. That's it.** The cat appears just above the taskbar, and a cat icon appears in the
+tray. If you can't see the icon, click the **^** arrow next to the clock. To keep it
+always visible, drag it from there onto the taskbar.
+
+**Try it without installing.** Open a terminal (Command Prompt) in `Cat\windows` and run:
+
+```bat
+python -m pip install pillow pystray
+python desktop_cat.py
+```
+
+Press `Ctrl+C` in the terminal to stop it.
+
+**Stopping and removing on Windows**
+
+| What | How |
+|---|---|
+| Stop | Right-click the cat (or the tray icon) → **Quit** |
+| Hide for a while | Tray icon → **Hide the cat** (click the icon again to bring it back) |
+| Don't start at login | Right-click the cat → untick **Start at login** |
+| Remove | Quit the cat, then in a terminal in `Cat\windows` run `install.bat --uninstall` |
+
+If you move the `Cat` folder, run `install.bat` again from the new place.
+`windows/README.md` lists how the Windows version differs from the Linux one and has
+Windows troubleshooting.
 
 ---
 
@@ -130,14 +192,38 @@ bash ~/Desktop/Cat/install.sh
 | Move the mouse near it | Sometimes stops and stares at you, with an occasional slow blink |
 | Left-click | Slow blink and a heart, then looks at you for a moment |
 | Left-click while it naps | Wakes up and stares |
-| Drag | Picks it up; let go and it falls back down to the panel |
+| Drag | Picks it up; let go and it falls, landing on a window top if there's one below it, otherwise on the panel |
 | Double-click | Follows your mouse along the panel for 20 seconds (double-click again to stop) |
-| Right-click | Menu: Mood, Pet, Feed, Follow me, Sit, Groom, Nap, Go for a walk, Size 1×/2×/3×, Start at login, Quit |
+| Right-click | Menu: Mood, Pet, Feed, Follow me, Sit, Groom, Nap, Go for a walk, Size 1×/2×/3×, Climb on windows, Hide, Start at login, Quit |
+| Tray icon | Menu: Hide the cat / Show the cat, Feed, Quit. On Linux middle-click the icon to hide or show the cat; on Windows left-click it |
 | Right-click → **Feed** | A food bowl appears and it eats happily, then a heart |
 | Ignore it for 5+ minutes | It gets cross. See "When you ignore the cat" below |
 
 Clicks just beside the cat go through to whatever is underneath, so it never gets in your way.
 It shows on every workspace.
+
+### Climbing on windows 🪟
+
+Drag the cat and let go above an open window: it lands on the window's top edge, then walks,
+sits, grooms and naps up there. It naps more often when it's up high.
+(It doesn't go up by itself; you put it there.)
+
+- At the end of the window it turns around, or sometimes hops down.
+- Move the window and the cat rides along on top.
+- If the window is minimised, closed or covered by another window, or you switch
+  workspace, the cat falls to whatever is below it.
+- When it's cross, or following your mouse, it hops down if you're somewhere else.
+- It only lands on windows with room above them, so never maximised or fullscreen ones.
+
+To keep it on the panel (dropping it then always lands on the panel), right-click it and
+untick **Climb on windows**.
+
+### Tray icon
+
+The cat has an icon in the system tray (bottom-right on Mint and Windows).
+**Hide the cat** puts it away completely. While it's hidden, time doesn't count towards its
+mood, so it won't come back angry. **Show the cat** brings it back where it was.
+You can also hide it with right-click → **Hide**.
 
 ### When you ignore the cat 😾
 
@@ -176,6 +262,7 @@ pkill -f Desktop/Cat/cat.py; DESKTOP_CAT_IMPATIENT=1 python3 ~/Desktop/Cat/cat.p
 ## 4. Technology used
 
 Everything comes with Linux Mint. Nothing extra had to be installed.
+(The Windows version uses Tkinter, Pillow and pystray instead: see `windows/README.md`.)
 
 | Piece | What it does here |
 |---|---|
@@ -184,6 +271,8 @@ Everything comes with Linux Mint. Nothing extra had to be installed.
 | **Cairo** (`python3-gi-cairo`) | Draws the sprite frames, hearts, "z"s, anger marks and scratch marks |
 | **X11** | Mint's display system. It lets a program place and move a window anywhere on screen. (Wayland, the default on Ubuntu, does not allow that.) |
 | **Cinnamon compositor** | The part of the desktop that makes see-through windows possible |
+| **Wnck** (`gir1.2-wnck-3.0`) | Lists your open windows and where they are, so the cat can stand on them |
+| **AyatanaAppIndicator** (`gir1.2-ayatanaappindicator3-0.1`) | The tray icon (GTK's `StatusIcon` if it's missing) |
 
 ---
 
@@ -243,6 +332,20 @@ Each state lasts a random time. When it ends, the cat picks the next one by weig
   stares. After that it ignores the mouse for 25 seconds, so it doesn't stare all the time.
 - **After petting:** it always lingers and looks at you for a moment.
 
+### 5.4b Climbing
+- Every update the cat gets the list of open windows from Wnck (on Windows, from
+  `EnumWindows`), topmost first. It skips minimised, fullscreen and maximised windows,
+  and other workspaces.
+- A window top counts as a floor where the cat's middle is over the window, there's room
+  above it on the screen, and no window higher in the stack covers that spot.
+- **Perched:** the cat's feet follow the window's top edge, and when the window moves
+  sideways the cat moves with it. Walking stops at the window's ends.
+- **Fall:** gravity pulls it down, and it lands on the first window top its feet pass,
+  or on the panel.
+- Windows that draw their own title bar (GTK header bars) have an invisible shadow
+  around them. The cat reads `_GTK_FRAME_EXTENTS` with `xprop` so it sits on the real
+  edge, not floating above it.
+
 ### 5.5 Attention and tantrums
 - Every update, the cat checks whether the mouse has moved. If it moved in the last 3 minutes
   you count as "here", and the `ignored` timer goes up.
@@ -266,8 +369,8 @@ Each state lasts a random time. When it ends, the cat picks the next one by weig
 | Click a furious cat | First click: "sulk" (back turned). Second click: forgiven |
 
 ### 5.7 What it remembers
-Size and position are saved in `~/.config/desktop-cat/config.json`
-every 30 seconds and when it quits.
+Size, position and the "Climb on windows" choice are saved in
+`~/.config/desktop-cat/config.json` every 30 seconds and when it quits.
 A lock file in `/run/user/<id>/desktop-cat.lock` stops a second copy from starting.
 
 ---
@@ -281,6 +384,8 @@ A lock file in `/run/user/<id>/desktop-cat.lock` stops a second copy from starti
 | `~/Desktop/Cat/images/` | Preview GIFs for this README, and `extra_sprites_strip.png` (source of the eating/chewing frames) |
 | `~/Desktop/Cat/extract_sprites.py` | One-time tool that pulled the frames out of the HTML page |
 | `~/Desktop/Cat/install.sh` | Installer (`--uninstall` removes it) |
+| `~/Desktop/Cat/windows/` | The Windows version: `desktop_cat.py`, `install.bat`, its own README |
+| `~/.cache/desktop-cat/tray.png` | Tray icon, made from `sprites/front.png` at start-up |
 | `~/.config/autostart/desktop-cat.desktop` | Starts the cat at login |
 | `~/.local/share/applications/desktop-cat.desktop` | App menu entry |
 | `~/.config/desktop-cat/config.json` | Saved size and position |
@@ -307,7 +412,7 @@ These are at the top of `cat.py`. Restart the cat after editing.
 | `SCRATCH_LIFE` | 25 s | How long scratch marks stay on screen |
 
 How often it does each activity is set in `choose_next()`. For example, raise the
-"nap" number for a lazier cat or the "walk" number for a busier one.
+"nap" number for a lazier cat or the "walk" number for a busier one. (The Windows version has the same settings in `windows/desktop_cat.py`.)
 
 ---
 
@@ -323,13 +428,16 @@ How often it does each activity is set in `choose_next()`. For example, raise th
 | The cat is too needy | Raise `MOOD_AFTER` in `cat.py` (for example to 20, 40, 60 minutes) |
 | It's angry and won't calm down | Pet it twice, or right-click → Feed |
 | Doesn't work after switching to a Wayland session | The cat needs X11: pick "Cinnamon" (not Wayland) on the login screen |
+| Dropping it on a window doesn't work | Check right-click → **Climb on windows** is ticked (it's missing if Wnck isn't installed: `sudo apt install gir1.2-wnck-3.0`). It won't land on maximised windows |
+| No tray icon | Your panel needs a system tray (on Mint, the "Xapp Status Applet" or "System Tray" applet) |
+| Hid the cat and can't find the tray icon | `pkill -f Desktop/Cat/cat.py`, then start it again: it always starts visible |
 
 ---
 
 ## 9. Possible add-ons later
-- Walking and napping on top of open windows (needs `sudo apt install gir1.2-wnck-3.0`)
 - More than one cat
-- A tray icon for show/hide
+
+Done: walking and napping on top of open windows (drop it there), a tray icon for show/hide, and a Windows version.
 
 # IF YOU WANT ANY OTHER PET DO IT YOURSELF I AM NOT GONNA DO IT
 # desktopPet

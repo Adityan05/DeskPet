@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
-"""Desktop Cat for Windows: the same tabby as ../cat.py, built on Tkinter + Pillow.
+"""Windows desktop pets. See PETS.md for controls, sources and limitations.
 
 The Linux version (../cat.py) uses GTK, which is awkward to install on Windows, so this is
 a separate port. It shares the sprite images in ../sprites and behaves the same way.
 
 Left-click: pet   ·   Drag: pick up and drop   ·   Double-click: follow the mouse
-Right-click: menu (mood, pet, feed, nap, sit, size, climb on windows, hide, start at login, quit)
-Tray icon: show / hide the cat, feed it, quit (needs pystray)
+Right-click: menu (pet + ability, fly for Charizard, sound, mood, feed, nap, sit, size,
+             climb on windows, hide, start at login, quit)
+Tray icon: show / hide the pet, feed it, quit (needs pystray)
 
-    python desktop_cat.py              run the cat
+    python desktop_cat.py              run the pet (Squirtle by default)
     python desktop_cat.py --install    Start Menu shortcut + start at login, then run it
     python desktop_cat.py --uninstall  remove both (settings are kept)
 """
@@ -34,6 +35,8 @@ try:
 except Exception:           # ImportError, or no tray backend on this system
     pystray = None
 
+import pet_art
+
 IS_WINDOWS = sys.platform == "win32"
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -48,7 +51,8 @@ START_MENU_LINK = os.path.join(os.environ.get("APPDATA", ""), "Microsoft", "Wind
                                "Start Menu", "Programs", "Desktop Cat.lnk")
 
 TICK_MS = 33              # ~30 updates a second
-BASE_W, BASE_H = 96, 100  # logical canvas: widest frame + room above for hearts / zzz
+SCALES = (1, 1.5, 2, 3)   # size menu choices
+BASE_W, BASE_H = 96, 100  # original cat's canvas; pets use pet_art.CANVAS instead
 WALK_SPEED = 1.3          # logical px per tick (~40 px/s at 1x)
 FOLLOW_SPEED = 2.2
 GRAVITY = 1.2
@@ -94,7 +98,7 @@ ANIMS = {
     "sulk":   (["back"], 1000),
 }
 # states a tantrum won't interrupt
-BUSY = {"held", "fall", "eat", "chew", "angry", "scratch", "sulk", "blink", "nap"}
+BUSY = {"special", "fly", "held", "fall", "eat", "chew", "angry", "scratch", "sulk", "blink", "nap"}
 
 HEART = [".##.##.", "#######", "#######", ".#####.", "..###..", "...#..."]
 ZED = ["####", "...#", "..#.", ".#..", "####"]
@@ -307,14 +311,15 @@ class Frame:
     """One sprite, pre-scaled (nearest neighbour) for one size and facing."""
 
     def __init__(self, src, scale, mirror):
-        img = src.resize((src.width * scale, src.height * scale), Image.NEAREST)
+        img = src.resize((round(src.width * scale), round(src.height * scale)), Image.NEAREST)
         if mirror:
             img = ImageOps.mirror(img)
         mask = img.getchannel("A").point(lambda a: 255 if a >= ALPHA_CUT else 0)
         img.putalpha(mask)      # fully on or fully off: the key colour does the rest
         self.w, self.h = img.size
         box = mask.getbbox()
-        self.bottom = box[3] if box else self.h
+        self.bbox = box if box else (0, 0, self.w, self.h)
+        self.bottom = self.bbox[3]
         self.photo = ImageTk.PhotoImage(img)
 
 
@@ -342,9 +347,9 @@ def draw_sprite(canvas, pattern, x, y, px, colour, tag="fx"):
     draw_pixels(canvas, cells, x, y, px, colour, tag)
 
 
-def tray_image():
+def tray_image(player):
     """A square copy of the face-on sprite for the tray."""
-    img = Image.open(os.path.join(SPRITES, "front.png")).convert("RGBA")
+    img = player.icon() if player else Image.open(os.path.join(SPRITES, "front.png")).convert("RGBA")
     side = max(img.size)
     square = Image.new("RGBA", (side, side), (0, 0, 0, 0))
     square.paste(img, ((side - img.width) // 2, (side - img.height) // 2))
@@ -369,7 +374,7 @@ class Tray:
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("Quit", say("quit")))
         try:
-            self.icon = pystray.Icon("desktop-cat", tray_image(), "Desktop Cat", menu)
+            self.icon = pystray.Icon("desktop-cat", tray_image(cat.player), cat.pet_label(), menu)
             threading.Thread(target=self.icon.run, daemon=True).start()
         except Exception as e:      # no tray on this system: carry on without one
             print("Desktop Cat: no tray icon:", e, file=sys.stderr)
@@ -393,6 +398,14 @@ class Tray:
             elif what == "quit":
                 self.cat.quit()
                 return
+
+    def change_pet(self):
+        if self.icon is not None:
+            try:
+                self.icon.icon = tray_image(self.cat.player)
+                self.icon.title = self.cat.pet_label()
+            except Exception:
+                pass
 
     def update(self):
         if self.icon is not None:
@@ -488,9 +501,20 @@ class Cat:
     def __init__(self, root):
         self.root = root
         self.cfg = load_config()
-        self.scale = int(self.cfg.get("scale", system_scale()))
+        if not isinstance(self.cfg, dict):
+            self.cfg = {}
+        scale = self.cfg.get("scale")
+        self.scale = scale if type(scale) in (int, float) and scale in SCALES else system_scale()
+        name = self.cfg.get("pet")
+        self.pet_id = name if isinstance(name, str) and name in pet_art.PETS else "squirtle"
+        self.sound_on = self.cfg.get("sound") is True
+        self.popup = None
+        self.move_visible = False
+        self.cue_pending = False
+        self.next_move = random.uniform(12, 28)
+        self.next_flight = random.uniform(16, 36)
 
-        root.title("Desktop Cat")
+        root.title(self.pet_label())
         overlay_window(root)
         if not IS_WINDOWS:
             print("Desktop Cat (Windows version): not on Windows, so the cat sits in a "
@@ -506,15 +530,15 @@ class Cat:
         self.canvas.bind("<ButtonPress-3>", self.show_menu)
 
         self.sources = {}
-        for name in os.listdir(SPRITES):
-            if name.endswith(".png"):
-                self.sources[name[:-4]] = Image.open(os.path.join(SPRITES, name)).convert("RGBA")
         self.frames = {}
+        self.load_art()
 
         # where the cat is: window top-left, in screen pixels
         px, py = self.pointer()
         area = workarea_at(root, px, py)
-        self.x = float(self.cfg.get("x", area.x + area.width // 2))
+        saved_x = self.cfg.get("x")
+        self.x = float(saved_x if type(saved_x) is int and abs(saved_x) < 1000000
+                       else area.x + area.width // 2)
         self.y = float(area.y + area.height - self.win_h)
         area = workarea_at(root, self.x, self.y)       # the monitor the saved spot is on
         self.y = float(area.y + area.height - self.win_h)
@@ -570,21 +594,152 @@ class Cat:
 
     @property
     def win_w(self):
-        return BASE_W * self.scale
+        return pet_art.CANVAS.get(self.pet_id, (BASE_W, BASE_H))[0] * self.scale
 
     @property
     def win_h(self):
-        return BASE_H * self.scale
+        return pet_art.CANVAS.get(self.pet_id, (BASE_W, BASE_H))[1] * self.scale
+
+    def pet_label(self):
+        return pet_art.PETS[self.pet_id][0]
+
+    def load_art(self):
+        self.sources.clear()
+        self.frames.clear()
+        if self.pet_id == "cat":
+            self.player = None
+            for name in os.listdir(SPRITES):
+                if name.endswith(".png"):
+                    with Image.open(os.path.join(SPRITES, name)) as img:
+                        self.sources[name[:-4]] = img.convert("RGBA")
+        else:
+            self.player = pet_art.Player(self.pet_id, Frame)
+
+    def switch_pet(self, name):
+        if name == self.pet_id:
+            return
+        self.stop_move()
+        self.scratches.marks.clear()
+        self.scratches.visible = False
+        self.scratches.win.withdraw()
+        self.scratches.win.attributes("-alpha", 1.0)
+        if self.sound_on:
+            pet_art.sound(None)
+        falling = self.state == "fall"
+        self.attention()
+        self.following = False
+        self.particles.clear()
+        cx, bottom = self.x + self.win_w / 2, self.y + self.win_h
+        self.pet_id = name
+        self.load_art()
+        self.build_frames()
+        self.x, self.y = cx - self.win_w / 2, bottom - self.win_h
+        self.root.title(self.pet_label())
+        self.tray.change_pet()
+        self.next_move = random.uniform(12, 28)
+        self.next_flight = random.uniform(16, 36)
+        self.set_state("fall" if falling else "sit", 999 if falling else 2)
+        self.cfg["pet"] = name
+        self.place()
+        self.draw()
+        self.save_position()
+
+    def toggle_sound(self):
+        self.sound_on = self.sound_var.get()
+        self.cfg["sound"] = self.sound_on
+        self.cue_pending = False
+        pet_art.sound(self.pet_id if self.sound_on else None)
+        self.save_position()
+
+    def play_move(self, manual=False):
+        if manual:
+            self.attention()
+            self.following = False
+        self.next_move = random.uniform(28, 60)
+        if self.player is None:
+            self.start_act("scratch")
+        else:
+            self.demand = None
+            self.notice_cool = NOTICE_COOLDOWN
+            area = self.workarea()
+            mid = self.x + self.win_w / 2
+            if mid - area.x < 120*self.scale:
+                self.facing = 1
+            elif area.x + area.width - mid < 120*self.scale:
+                self.facing = -1
+            self.set_state("special", pet_art.CAST)
+        if self.sound_on:
+            if self.player:
+                self.cue_pending = True
+            else:
+                pet_art.sound(self.pet_id)
+
+    def fly(self, manual=True):
+        if self.pet_id != "charizard" or self.perch is not None or self.state in ("held", "fall"):
+            return
+        if manual:
+            self.attention()
+            self.following = False
+        self.next_flight = random.uniform(38, 85)
+        self.set_state("fly", pet_art.FLIGHT)
+
+    def auto_moves(self, dt):
+        if not self.player:
+            return
+        self.next_move -= dt
+        self.next_flight -= dt
+        if self.following or self.demand or self.state in BUSY or self.press:
+            return
+        if self.pet_id == "charizard" and self.perch is None and self.next_flight <= 0:
+            self.fly(manual=False)
+        elif self.next_move <= 0:
+            self.play_move()
+
+    def stop_move(self):
+        self.cue_pending = False
+        if self.move_visible:
+            self.scratches.canvas.delete("all")
+            self.scratches.win.withdraw()
+            self.move_visible = False
+
+    def draw_move(self, fr):
+        # Reuse the existing small click-through overlay, never the whole screen.
+        layer = self.scratches
+        s = self.scale
+        x, y = self.x + self.win_w/2 - 120*s, self.y + self.win_h - 136*s
+        layer.win.geometry("%dx%d+%d+%d" % (240*s, 136*s, int(x), int(y)))
+        if not self.move_visible:
+            layer.win.attributes("-alpha", 1.0)
+            layer.win.deiconify()
+            layer.win.attributes("-topmost", True)
+            add_ex_style(layer.win, WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW)
+            self.move_visible = True
+        if self.cue_pending and self.elapsed >= pet_art.CAST * .2:
+            self.cue_pending = False
+            if self.sound_on:
+                pet_art.sound(self.pet_id)
+        bx0, by0, bx1, by1 = fr.bbox
+        pet_art.draw_move(layer.canvas, self.pet_id, self.elapsed/pet_art.CAST,
+                          self.facing, s, (bx1 - bx0)/s, (by1 - by0)/s,
+                          ((bx0 + bx1)/2 - fr.w/2)/s)
 
     def build_frames(self):
         self.frames.clear()
-        for name, src in self.sources.items():
-            for facing in (1, -1):
-                self.frames[(name, facing)] = Frame(src, self.scale, mirror=(facing == -1))
+        if self.player:
+            self.player.cache.clear()
         self.placed = None
 
+    def cat_frame(self, name, facing):
+        key = name, facing
+        if key not in self.frames:
+            if len(self.frames) >= 14:
+                self.frames.pop(next(iter(self.frames)))
+            self.frames[key] = Frame(self.sources[name], self.scale, mirror=(facing == -1))
+        return self.frames[key]
+
     def place(self):
-        geo = (self.win_w, self.win_h, int(self.x), int(self.y))
+        offset = pet_art.lift(self.elapsed)*self.scale if self.state == "fly" else 0
+        geo = (self.win_w, self.win_h, int(self.x), int(self.y-offset))
         if geo != self.placed:
             self.placed = geo
             self.root.geometry("%dx%d+%d+%d" % geo)
@@ -617,7 +772,9 @@ class Cat:
         return name, self.facing
 
     def current_frame(self):
-        return self.frames[self.frame_name()]
+        if self.player:
+            return self.player.frame(self.state, self.facing, self.elapsed, self.scale)
+        return self.cat_frame(*self.frame_name())
 
     def frame_origin(self, fr):
         """Top-left of the sprite inside the window: centred, feet on the bottom edge."""
@@ -626,6 +783,8 @@ class Cat:
     # ---------- behaviour ----------
 
     def set_state(self, state, duration):
+        self.stop_move()
+        self.elapsed = 0.0
         self.state = state
         self.state_time = duration
         self.anim_i = 0
@@ -638,7 +797,10 @@ class Cat:
                 self.particles.append(["heart", 0, 0, 0.0])
             self.set_state("stare", random.uniform(2.5, 4))
             return
-        if self.state == "angry" and self.mood() >= 3 and random.random() < 0.6:
+        if self.player and self.state in ("special", "fly"):
+            self.set_state("walk", random.uniform(3, 9))
+            return
+        if not self.player and self.state == "angry" and self.mood() >= 3 and random.random() < 0.6:
             self.start_act("scratch")       # furious: glare, then go for the screen
             return
         e = self.energy
@@ -710,12 +872,14 @@ class Cat:
     def start_act(self, act):
         self.demand = None
         self.notice_cool = NOTICE_COOLDOWN
-        if act == "angry":
+        if self.player and act in ("scratch", "chew"):
+            self.play_move()
+        elif act == "angry":
             self.set_state("angry", random.uniform(3.5, 5.5))
         elif act == "chew":
             self.set_state("chew", random.uniform(6, 9))
         elif act == "scratch":
-            fr = self.frames[("back", 1)]
+            fr = self.cat_frame("back", 1)
             _, oy = self.frame_origin(fr)
             cx = self.x + self.win_w / 2
             self.scratches.start(cx - 75 * self.scale, self.y + oy - 85 * self.scale, self.scale)
@@ -728,7 +892,8 @@ class Cat:
         try:
             self.step()
         finally:
-            self.root.after(TICK_MS, self.tick)
+            if not getattr(self, "closing", False):
+                self.root.after(TICK_MS, self.tick)
 
     def step(self):
         dt = TICK_MS / 1000.0
@@ -740,6 +905,8 @@ class Cat:
         area = self.workarea()
         left, right = area.x, area.x + area.width - self.win_w
         ground = area.y + area.height - self.win_h
+        self.elapsed += dt
+        self.auto_moves(dt)
         self.track_attention(dt)
         self.scratches.tick(time.monotonic())
         if (self.clock // TICK_MS) % WINDOW_POLL_TICKS == 0:
@@ -782,7 +949,7 @@ class Cat:
                 if self.swipe_acc >= 900:
                     self.swipe_acc = 0
                     self.scratches.swipe(time.monotonic())
-            elif self.state == "walk":
+            elif self.state in ("walk", "fly"):
                 self.x += self.facing * WALK_SPEED * self.scale
                 self.energy = max(0.0, self.energy - 0.0015)
                 if self.x <= left or self.x >= right:
@@ -808,11 +975,12 @@ class Cat:
         if self.state != "held":
             self.x = min(max(self.x, left), right)
 
-        names, ms = ANIMS[self.state]
-        self.anim_acc += TICK_MS
-        if self.anim_acc >= ms:
-            self.anim_acc -= ms
-            self.anim_i = (self.anim_i + 1) % len(names)
+        if not self.player:
+            names, ms = ANIMS[self.state]
+            self.anim_acc += TICK_MS
+            if self.anim_acc >= ms:
+                self.anim_acc -= ms
+                self.anim_i = (self.anim_i + 1) % len(names)
 
         for p in self.particles:
             p[3] += dt
@@ -942,6 +1110,9 @@ class Cat:
             return
         self.hidden = hidden
         if hidden:
+            self.stop_move()
+            if self.sound_on:
+                pet_art.sound(None)
             self.press, self.dragging = None, False
             if self.state == "held":
                 self.drop()
@@ -978,7 +1149,8 @@ class Cat:
         self.set_state("eat", random.uniform(7, 10))
 
     def on_press(self, ev):
-        self.press = (ev.x_root, ev.y_root, ev.x_root - self.x, ev.y_root - self.y)
+        top = self.placed[3] if self.placed else self.y
+        self.press = (ev.x_root, ev.y_root, ev.x_root - self.x, ev.y_root - top)
         self.dragging = False
 
     def on_double(self, _ev):
@@ -1018,23 +1190,42 @@ class Cat:
             self.pet()
 
     def show_menu(self, ev):
-        menu = tk.Menu(self.root, tearoff=0)
+        if self.popup is not None:
+            self.popup.destroy()
+        self.popup = menu = tk.Menu(self.root, tearoff=0)
+        pets = tk.Menu(menu, tearoff=0)
+        self.pet_var = tk.StringVar(value=self.pet_id)
+        for name, (label, _, _) in pet_art.PETS.items():
+            pets.add_radiobutton(label=label, value=name, variable=self.pet_var,
+                                 command=lambda n=name: self.switch_pet(n))
+        menu.add_cascade(label="Pet  /  " + self.pet_label(), menu=pets)
+        available = "disabled" if self.state in ("held", "fall") else "normal"
+        menu.add_command(label=pet_art.PETS[self.pet_id][1], state=available,
+                         command=lambda: self.play_move(manual=True))
+        if self.pet_id == "charizard":
+            menu.add_command(label="Fly", command=self.fly,
+                             state="disabled" if self.perch is not None else available)
+        self.sound_var = tk.BooleanVar(value=self.sound_on)
+        menu.add_checkbutton(label="Sound", variable=self.sound_var, command=self.toggle_sound)
+        menu.add_separator()
         menu.add_command(label="Mood: " + MOODS[self.mood()], state="disabled")
         menu.add_separator()
-        menu.add_command(label="Pet", command=self.pet)
+        menu.add_command(label="Give attention", command=self.pet)
         menu.add_command(label="Feed", command=self.feed)
         self.follow_var = tk.BooleanVar(value=self.following)
         menu.add_checkbutton(label="Follow me", variable=self.follow_var,
                              command=lambda: self.set_following(self.follow_var.get()))
         menu.add_command(label="Sit", command=lambda: self.command("sit", 10))
-        menu.add_command(label="Groom", command=lambda: self.command("groom", 8))
+        if not self.player:
+            menu.add_command(label="Groom", command=lambda: self.command("groom", 8))
         menu.add_command(label="Nap", command=lambda: self.command("nap", 90))
         menu.add_command(label="Go for a walk", command=lambda: self.command("walk", 8))
 
         size_menu = tk.Menu(menu, tearoff=0)
-        self.size_var = tk.IntVar(value=self.scale)
-        for s in (1, 2, 3):
-            size_menu.add_radiobutton(label="%d×" % s, value=s, variable=self.size_var,
+        self.size_var = tk.StringVar(value="%g" % self.scale)
+        for s in SCALES:
+            value = "%g" % s
+            size_menu.add_radiobutton(label=value + "×", value=value, variable=self.size_var,
                                       command=lambda s=s: self.set_scale(s))
         menu.add_cascade(label="Size", menu=size_menu)
 
@@ -1071,12 +1262,12 @@ class Cat:
             self.set_state("sit", 3)
 
     def set_scale(self, s):
-        if s == self.scale:
+        if s not in SCALES or s == self.scale:
             return
-        bottom = self.y + self.win_h
+        cx, bottom = self.x + self.win_w / 2, self.y + self.win_h
         self.scale = s
         self.build_frames()
-        self.y = bottom - self.win_h
+        self.x, self.y = cx - self.win_w / 2, bottom - self.win_h
         self.cfg["scale"] = s
         save_config(self.cfg)
         self.place()
@@ -1096,6 +1287,7 @@ class Cat:
     def quit(self):
         self.save_position()
         self.tray.stop()
+        self.closing = self.hidden = True
         self.root.destroy()
 
     # ---------- drawing ----------
@@ -1113,6 +1305,8 @@ class Cat:
             dx = 3 * s if (self.clock // 225) % 2 else -3 * s  # swiping left, right, left
         c.itemconfigure(self.sprite_item, image=fr.photo)
         c.coords(self.sprite_item, ox + dx, oy)
+        if self.state == "special":
+            self.draw_move(fr)
 
         c.delete("fx")
         if self.state in ("angry", "chew", "scratch", "sulk") or self.demand:

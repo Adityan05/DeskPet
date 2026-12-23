@@ -1,443 +1,292 @@
-# Desktop Cat 🐈
+# Desktop Pets 🐾
 
-A pixel-art tabby cat that lives along the bottom of your screen on Linux Mint (Cinnamon, X11)
-and on **Windows 10/11** (see [Setting it up on Windows](#setting-it-up-on-windows)).
-It walks, sits, grooms, naps, stares at your mouse, and reacts when you pet it or pick it up.
-**Drop it onto an open window** and it walks and naps on top of it. It also has a
-**tray icon** so you can hide it and bring it back.
-**Ignore it for too long and it gets cross:** it glares at you, eats your work, and scratches your screen.
+Pixel-art companions that live along the bottom of your screen: **Squirtle**,
+**Pikachu**, **Charizard**, **Bulbasaur**, **Eevee**, **Jigglypuff** and the
+**original tabby cat**.
 
-<p align="center">
-  <img src="images/walk_left.gif" alt="Cat walking left" width="240">
-  <img src="images/walk_right.gif" alt="Cat walking right" width="240">
-</p>
-<p align="center">
-  <img src="images/groom.gif" alt="Cat grooming" width="180">
-  <img src="images/stare.gif" alt="Cat staring with sparkly eyes" width="160">
-</p>
-<p align="center"><i>Walking · Grooming · Staring at you</i></p>
-<p align="center">
-  <img src="images/eat.gif" alt="Cat eating from its bowl" width="200">
-  <img src="images/chew_paper.gif" alt="Cat chewing your paper" width="170">
-</p>
-<p align="center"><i>Eating when you feed it · Eating your work when you ignore it</i></p>
+![Desktop Pets lineup: Squirtle, Pikachu, Charizard, Bulbasaur, Eevee, Jigglypuff and the original cat](images/pets_lineup.png)
 
----
+The main app is for **Windows 10/11** (Python, Tkinter and Pillow). It walks along
+the taskbar, can be petted, picked up and dropped, and can perch and walk on top of
+your open windows. Each Pokémon has its own ability animation with an optional sound
+effect, and Charizard sometimes takes off for a short flight. The original
+Linux/X11 tabby cat is still included, unchanged.
 
-## 0. Setting it up on a new computer
+- [Highlights](#highlights)
+- [Pets and abilities](#pets-and-abilities)
+- [Quick start on Windows](#quick-start-on-windows)
+- [Controls](#controls)
+- [Project structure](#project-structure)
+- [Original Linux cat](#original-linux-cat)
+- [Contributing](#contributing)
+- [Attribution, terms and reuse](#attribution-terms-and-reuse)
 
-### What you need
-- **Linux with an X11 session.** Linux Mint Cinnamon works out of the box. Other desktops
-  (Ubuntu, Xfce, MATE, KDE) work too, as long as you log in to an **X11 / Xorg** session.
-  The cat does **not** work under Wayland.
-- **Desktop effects (compositing) turned on.** On Cinnamon they are on by default.
-  Without them the cat appears inside a black box.
-- **Python 3 with GTK 3 and Cairo bindings.** Mint already has these.
+## Highlights
 
-### Steps
+- **Seven selectable pets** — six Pokémon-style pets plus the original cat. Squirtle
+  is the default; the choice is remembered between runs.
+- **Daily desktop life** — walking, sitting, grooming (original cat), napping,
+  staring at the mouse, moods, tantrums, petting and dragging.
+- **Abilities on demand or randomly** — Water Gun, Thunderbolt, Flamethrower, Razor
+  Leaf, Tail Whip, Sing or the cat's Scratch. Effects are drawn on a small
+  click-through overlay around the pet, never on a full-screen window.
+- **Optional sound** — off by default; toggle it from the right-click menu. The WAV
+  cues are original synthetic effects, not game recordings or official cries.
+- **Charizard flight** — Charizard periodically hops, glides above the taskbar and
+  lands again. You can also trigger it from the menu.
+- **Climb on windows** — drop the pet onto an open window's top edge and it walks,
+  naps and rides along on top of that window.
+- **Sizes** — 1×, 1.5×, 2× and 3× with crisp nearest-neighbour pixel scaling.
+- **Tray icon and startup** — hide/show the pet from the system tray, and optionally
+  start it automatically when you log in.
+- **Open source** — the project code is [MIT licensed](LICENSE); pull requests,
+  forks and your own versions are welcome.
+- **Local and lightweight** — no network access or account needed. During manual use
+  it used about 27 MB at idle in Task Manager, and roughly 32–39 MB while active
+  (not a formal benchmark).
 
-**1. Copy the folder.** Put the whole `Cat` folder somewhere it will stay, for example
-`~/Desktop/Cat` or `~/Apps/Cat`. It must include `cat.py`, `install.sh` and the
-`sprites/` folder.
+## Pets and abilities
 
-**2. Check you're on X11.** Run this in a terminal:
+| Pet | Ability | Ability animation | Notes |
+|---|---|---|---|
+| **Squirtle** (default) | Water Gun | `Shoot` | Stream and droplets |
+| **Pikachu** | Thunderbolt | `Shock` | Electric bolts on both sides |
+| **Charizard** | Flamethrower | `Shoot` | Also has **Fly** |
+| **Bulbasaur** | Razor Leaf | `Shoot` | Flying leaves |
+| **Eevee** | Tail Whip | `TailWhip` | Tail streaks and sparkles |
+| **Jigglypuff** | Sing | `Shoot` (front row) | Floating music notes |
+| **Original cat** | Scratch | Original cat sheets | Claw marks on screen |
 
-```bash
-echo $XDG_SESSION_TYPE
-```
+- **Random abilities:** a free pet plays its ability after 12–28 seconds, then every
+  28–60 seconds while it is idle on the taskbar. Abilities pause while the pet is
+  dragged, falling, following the mouse, busy, hidden, or already casting/flying.
+- **Manual abilities:** right-click the pet and choose its ability name (or **Fly**
+  for Charizard). The entry is disabled while the pet is held or falling.
+- **Sound:** right-click → **Sound** enables the cues and saves the choice. A cast's
+  cue plays in time with its effect; turning sound off stops playback.
+- **Charizard flight:** automatically every 38–85 seconds (first after 16–36 s) when
+  Charizard is free on the taskbar, or immediately with **Fly**. A flight lasts
+  5.4 seconds and lifts the pet up to about 51 logical pixels. It reuses the stock
+  `Hop`, `Charge` and `Swing` animations; there is no dedicated flight loop in the
+  source sprite pack.
 
-It should print `x11`. If it prints `wayland`, log out, choose an X11/Xorg session
-on the login screen (on Mint, "Cinnamon" rather than "Cinnamon on Wayland"),
-and log back in.
+## Quick start on Windows
 
-**3. Install the dependencies.** You can skip this on Linux Mint, where they're
-usually already installed; running it is harmless. On Ubuntu/Debian-based systems:
+**Requirements:** Windows 10 or 11 and Python 3.7+ from
+[python.org](https://www.python.org/downloads/). Tick **"Add python.exe to PATH"**
+during installation; leave **tcl/tk and IDLE** ticked (it is on by default).
+**Pillow** is required; **pystray** is optional (only for the tray icon).
 
-```bash
-sudo apt install python3 python3-gi python3-gi-cairo gir1.2-gtk-3.0
-```
+### Try it without installing
 
-On Fedora: `sudo dnf install python3-gobject python3-cairo gtk3`
-On Arch: `sudo pacman -S python-gobject python-cairo gtk3`
-
-Optional extras, both already on Linux Mint:
-
-```bash
-sudo apt install gir1.2-wnck-3.0 gir1.2-ayatanaappindicator3-0.1
-```
-
-`gir1.2-wnck-3.0` lets the cat stand on top of your windows. `gir1.2-ayatanaappindicator3-0.1`
-gives it a modern tray icon; without it the cat uses GTK's older tray icon.
-Without Wnck the cat stays on the panel and everything else works the same.
-
-**4. Try the cat once.** Open a terminal in the folder and run:
-
-```bash
-python3 cat.py
-```
-
-A cat should appear at the bottom of the screen. Press `Ctrl+C` in the terminal to stop it.
-
-**5. Install it.** This adds "Desktop Cat" to the app menu, makes it start at every login,
-and launches it now:
-
-```bash
-bash install.sh
-```
-
-That's it. To remove it later, run `bash install.sh --uninstall`.
-
-### If the `sprites/` folder is missing
-Get the original sprite page ("Tabby cat pixel sprites - Tabby sprite set.html") and run:
-
-```bash
-python3 extract_sprites.py "/path/to/Tabby cat pixel sprites - Tabby sprite set.html"
-```
-
-This recreates all 24 frame images in `sprites/`: 15 from the HTML page, plus the 9
-eating/chewing frames cut from `images/extra_sprites_strip.png`. Then continue from step 4.
-
-### Sharing it with someone
-Zip the folder and send it. Leave out nothing except `__pycache__` if it exists:
-
-```bash
-cd ~/Desktop && zip -r DesktopCat.zip Cat -x "Cat/__pycache__/*"
-```
-
-They unzip it and follow the steps above (or the Windows steps below).
-
-### Setting it up on Windows
-
-The Windows version lives in the `windows/` folder. It uses the same `sprites/` folder and
-does everything the Linux cat does. Nothing in it changes the Linux files.
-
-**What you need**
-- **Windows 10 or 11.**
-- **Python 3.7 or newer** from [python.org](https://www.python.org/downloads/).
-  In the installer, tick **"Add python.exe to PATH"**. Leave "tcl/tk and IDLE" ticked
-  (it is by default): the cat's window needs it.
-
-**Steps**
-
-**1. Copy the folder.** Put the whole `Cat` folder somewhere it will stay, for example
-`C:\Users\<you>\Apps\Cat`. It must have `sprites\` and `windows\` side by side.
-
-**2. Run the installer.** Open `Cat\windows` and double-click **`install.bat`**. It:
-- checks that Python is installed,
-- installs **Pillow** (images) and **pystray** (tray icon) with `pip`,
-- adds **Desktop Cat** to the Start Menu,
-- makes it start when you log in,
-- starts the cat.
-
-**3. That's it.** The cat appears just above the taskbar, and a cat icon appears in the
-tray. If you can't see the icon, click the **^** arrow next to the clock. To keep it
-always visible, drag it from there onto the taskbar.
-
-**Try it without installing.** Open a terminal (Command Prompt) in `Cat\windows` and run:
+Open a terminal in `windows\`:
 
 ```bat
 python -m pip install pillow pystray
 python desktop_cat.py
 ```
 
-Press `Ctrl+C` in the terminal to stop it.
+Squirtle appears above the taskbar. Right-click it to switch pets, try abilities or
+change the size. Press `Ctrl+C` in the terminal to stop it. This does not enable
+start-at-login.
 
-**Stopping and removing on Windows**
+To preview the mood timers quickly, use demo mode (moods after 20/40/60 seconds):
 
-| What | How |
-|---|---|
-| Stop | Right-click the cat (or the tray icon) → **Quit** |
-| Hide for a while | Tray icon → **Hide the cat** (click the icon again to bring it back) |
-| Don't start at login | Right-click the cat → untick **Start at login** |
-| Remove | Quit the cat, then in a terminal in `Cat\windows` run `install.bat --uninstall` |
-
-If you move the `Cat` folder, run `install.bat` again from the new place.
-`windows/README.md` lists how the Windows version differs from the Linux one and has
-Windows troubleshooting.
-
----
-
-## 1. Starting the cat
-
-Only one cat runs at a time. Starting it again while it's running does nothing.
-
-| Way | How |
-|---|---|
-| Automatically | It starts by itself every time you log in. |
-| App menu | Open the Menu and search **Desktop Cat** (also under Amusement/Games). |
-| Terminal | `python3 ~/Desktop/Cat/cat.py &` |
-
-## 2. Stopping the cat
-
-| Way | How |
-|---|---|
-| Normal | Right-click the cat and choose **Quit**. It saves its position first. |
-| Terminal | `pkill -f Desktop/Cat/cat.py` (also saves its position) |
-| Don't start at login | Right-click the cat and untick **Start at login**. |
-| Remove completely | `bash ~/Desktop/Cat/install.sh --uninstall` stops the cat and removes the menu entry and start-at-login. The files in this folder stay. |
-
-To install again (menu entry + start at login + launch it now):
-
-```bash
-bash ~/Desktop/Cat/install.sh
+```bat
+set DESKTOP_CAT_IMPATIENT=1 && python desktop_cat.py
 ```
 
----
+### Install as an app (Start Menu shortcut + optional start at login)
 
-## 3. Playing with the cat
+Quit any copy that is already running, then open `windows\` and double-click
+**`install.bat`**. It:
 
-| You do | The cat does |
-|---|---|
-| Nothing | Walks, sits, grooms, flicks its tail, turns its back, naps (more often when tired) |
-| Move the mouse near it | Sometimes stops and stares at you, with an occasional slow blink |
-| Left-click | Slow blink and a heart, then looks at you for a moment |
-| Left-click while it naps | Wakes up and stares |
-| Drag | Picks it up; let go and it falls, landing on a window top if there's one below it, otherwise on the panel |
-| Double-click | Follows your mouse along the panel for 20 seconds (double-click again to stop) |
-| Right-click | Menu: Mood, Pet, Feed, Follow me, Sit, Groom, Nap, Go for a walk, Size 1×/2×/3×, Climb on windows, Hide, Start at login, Quit |
-| Tray icon | Menu: Hide the cat / Show the cat, Feed, Quit. On Linux middle-click the icon to hide or show the cat; on Windows left-click it |
-| Right-click → **Feed** | A food bowl appears and it eats happily, then a heart |
-| Ignore it for 5+ minutes | It gets cross. See "When you ignore the cat" below |
+- checks Python, Tkinter, Pillow and pystray (installing either package with `pip`
+  if missing),
+- creates a **Desktop Cat** shortcut in the Start Menu that launches with
+  `pythonw.exe` (no console window),
+- adds `DesktopCat` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` so
+  the pet starts when you log in,
+- launches the pet.
 
-Clicks just beside the cat go through to whatever is underneath, so it never gets in your way.
-It shows on every workspace.
+You can also untick **Start at login** in the right-click menu later. To remove the
+shortcut, startup entry and generated icon, quit the pet and run:
 
-### Climbing on windows 🪟
-
-Drag the cat and let go above an open window: it lands on the window's top edge, then walks,
-sits, grooms and naps up there. It naps more often when it's up high.
-(It doesn't go up by itself; you put it there.)
-
-- At the end of the window it turns around, or sometimes hops down.
-- Move the window and the cat rides along on top.
-- If the window is minimised, closed or covered by another window, or you switch
-  workspace, the cat falls to whatever is below it.
-- When it's cross, or following your mouse, it hops down if you're somewhere else.
-- It only lands on windows with room above them, so never maximised or fullscreen ones.
-
-To keep it on the panel (dropping it then always lands on the panel), right-click it and
-untick **Climb on windows**.
-
-### Tray icon
-
-The cat has an icon in the system tray (bottom-right on Mint and Windows).
-**Hide the cat** puts it away completely. While it's hidden, time doesn't count towards its
-mood, so it won't come back angry. **Show the cat** brings it back where it was.
-You can also hide it with right-click → **Hide**.
-
-### When you ignore the cat 😾
-
-The cat keeps track of how long you've been **at the computer without paying it any attention**.
-Attention means petting, feeding, picking it up, double-clicking or choosing something from
-its menu. Its mood gets worse step by step:
-
-| Ignored for | Mood | What it does (every 40–80 seconds) |
-|---|---|---|
-| 0–5 min | 😺 Happy | Normal cat life |
-| 5 min | 😾 Annoyed | Marches over to below your mouse pointer, a red anger mark 💢 pops up, and it glares at you, trembling |
-| 10 min | 😠 Angry | Also **eats your work**: walks over and chews a sheet of paper |
-| 15 min | 🙀 Furious | Also **scratches your screen**: turns to the screen and claws at it, leaving white scratch marks that fade after 25 seconds. Too cross to nap. |
-
-**Making up:** pet it once and all is forgiven (blink + heart). A **furious** cat sulks
-with its back to you after the first pet, so **pet it a second time** to make up.
-Feeding it also works.
-
-Right-click shows its current **Mood** at the top of the menu.
-
-The scratches are only drawn on top of the screen. Nothing underneath is touched, and you can
-click straight through them.
-
-If you haven't moved the mouse for 3 minutes, the cat assumes you're away and stops counting,
-so it won't tear the place apart while you're at lunch.
-
-**Want to see it right away?** Start it in demo mode, where the moods arrive after
-20, 40 and 60 seconds instead of 5, 10 and 15 minutes:
-
-```bash
-pkill -f Desktop/Cat/cat.py; DESKTOP_CAT_IMPATIENT=1 python3 ~/Desktop/Cat/cat.py &
+```bat
+install.bat --uninstall
 ```
 
----
+Settings in `%APPDATA%\desktop-cat\config.json` are kept. If you move the project
+folder, run `install.bat` again from the new location. Only one instance runs at a
+time.
 
-## 4. Technology used
+## Controls
 
-Everything comes with Linux Mint. Nothing extra had to be installed.
-(The Windows version uses Tkinter, Pillow and pystray instead: see `windows/README.md`.)
-
-| Piece | What it does here |
+| Input | Action |
 |---|---|
-| **Python 3** | The language the cat is written in |
-| **GTK 3** (`python3-gi`) | Creates the cat's window and handles mouse clicks |
-| **Cairo** (`python3-gi-cairo`) | Draws the sprite frames, hearts, "z"s, anger marks and scratch marks |
-| **X11** | Mint's display system. It lets a program place and move a window anywhere on screen. (Wayland, the default on Ubuntu, does not allow that.) |
-| **Cinnamon compositor** | The part of the desktop that makes see-through windows possible |
-| **Wnck** (`gir1.2-wnck-3.0`) | Lists your open windows and where they are, so the cat can stand on them |
-| **AyatanaAppIndicator** (`gir1.2-ayatanaappindicator3-0.1`) | The tray icon (GTK's `StatusIcon` if it's missing) |
+| **Left-click** | Pet the pet (heart). A furious cat first turns its back; pet again to make up. |
+| **Drag** | Pick the pet up and drop it. Dropping over a window can land on it. |
+| **Double-click** | Follow the mouse pointer for about 20 seconds. |
+| **Right-click** | Open the menu (pets, abilities, flight, sound, mood, feeding, tricks, size, climbing, startup, quit). |
+| **Tray icon** | Left-click to show/hide; right-click for **Feed** and **Quit** (requires `pystray`). |
 
----
+The right-click menu includes: **Pet / <current>** (Squirtle, Pikachu, Charizard,
+Bulbasaur, Eevee, Jigglypuff, Original cat), the current pet's **ability**,
+**Fly** (Charizard only), **Sound**, **Mood**, **Give attention**, **Feed**,
+**Follow me**, **Sit**, **Groom** (original cat only), **Nap**, **Go for a walk**,
+**Size** (1×, 1.5×, 2×, 3×), **Climb on windows**, **Start at login**, **Hide** and
+**Quit**.
 
-## 5. How it works
+- **Size:** each pet has its own logical canvas so wide poses are not cut off
+  (Squirtle 104×100, Pikachu 106×100, Charizard 168×128, the others and the original
+  cat 96×100 at 1×), multiplied by the selected size. Changing pet or size keeps the
+  pet centred with its feet in place.
+- **Climb on windows:** enabled by default on Windows. Drag the pet and drop it over
+  an open window; it falls and lands on the window's top edge, then walks, sits or
+  naps along it. The pet rides along when the window moves, and falls if the window
+  is closed, minimised, covered or too small. It does not land on maximised or
+  fullscreen windows. Turning **Climb on windows** off drops it back to the taskbar.
+  Charizard cannot fly while perched on a window.
+- **Moods and tantrums:** ignoring the pet for 5, 10 or 15 minutes makes it annoyed,
+  angry or furious. It marches over, glares, chews paper or scratches the screen.
+  Petting, feeding or picking it up resets its mood. Tantrums stop counting if the
+  mouse has not moved for 3 minutes. For Pokémon, `scratch`/`chew` demands are
+  answered with the pet's own ability instead of claw marks.
+- **Hiding:** while hidden in the tray, the pet stops updating, sound stops and its
+  mood does not worsen.
+- **Settings:** stored in `%APPDATA%\desktop-cat\config.json` (`x`, `scale`, `climb`,
+  `pet`, `sound`). `scale` accepts `1`, `1.5`, `2` or `3`; the file is saved on quit
+  and every 30 seconds.
 
-### 5.1 The sprites
-The sprite-set HTML page had every PNG image packed inside it as encoded text.
-`extract_sprites.py` decoded them into 15 files in `sprites/`:
+## Project structure
 
-`front, stare, blink, tail_flick, back, sit_left, sit_right, loaf, lick_0, lick_1, wipe, walk_0 … walk_3`
-
-A second sprite strip (`images/extra_sprites_strip.png`, nine 96×80 frames side by side) is cut into:
-
-`chew_0 … chew_2` (chewing paper, facing you) · `eat_r_0 … eat_r_2` / `eat_l_0 … eat_l_2` (eating from the bowl, right/left)
-
-The eating frames have their own left and right art, so those aren't mirrored.
-
-Most frames face right. The cat makes left-facing versions at runtime by mirroring them
-(walking left is the walk-right frames flipped). Each frame is enlarged with
-nearest-neighbour scaling so the pixels stay sharp. Each frame is lined up by its lowest
-visible pixel, so the paws always touch the floor.
-
-To extract them again (for example if the `sprites` folder is lost):
-
-```bash
-python3 ~/Desktop/Cat/extract_sprites.py "/path/to/Tabby cat pixel sprites - Tabby sprite set.html"
+```text
+desktopPet/
+├─ windows/                 Windows app (Windows 10/11)
+│  ├─ desktop_cat.py        Main app: Tkinter window, behaviour, menu, installation
+│  ├─ pet_art.py            Pokémon sprite player, canvases, effects, flight curve, WAV playback
+│  ├─ pets/                 Local sprite sheets, frames.json, credits.txt and synthetic WAV cues
+│  ├─ install.bat           Installs deps, Start Menu shortcut and start-at-login
+│  ├─ README.md             Windows setup, usage, differences and troubleshooting
+│  └─ PETS.md               Detailed pet/ability docs, asset hashes, credits, terms and checks
+├─ sprites/                 Original tabby cat sprites (24 PNG frames)
+├─ images/                  Preview GIFs and the pets lineup banner
+├─ cat.py                   Original Linux/X11 Desktop Cat (GTK 3 + Cairo)
+├─ LINUX.md                 Original Linux cat documentation
+├─ LICENSE                  MIT License for the project code and docs
+├─ CONTRIBUTING.md          How to report issues, fork and open pull requests
+├─ THIRD_PARTY_NOTICES.md   Terms for Pokémon sprites and original cat art
+├─ install.sh               Linux installer / uninstaller
+├─ extract_sprites.py       One-time extractor for the original cat sprite sheet
+└─ README.md                This file
 ```
 
-### 5.2 The invisible window
-The cat is a small window (96×100 px at 1×) that:
-- has no title bar or border,
-- has a fully transparent background, so only the cat is visible,
-- stays above other windows and is left out of the taskbar and Alt+Tab,
-- appears on every workspace,
-- has a click area shaped exactly like the cat's pixels (an X11 "input shape"),
-  so clicks just beside it reach whatever is underneath.
+More documentation:
 
-### 5.3 The animation loop
-About 30 times a second (every 33 ms) the program:
-1. moves the window a little when the cat is walking,
-2. switches to the next animation frame when it's due (for example every 140 ms while walking),
-3. redraws the cat, plus any hearts or "z"s floating up,
-4. keeps the cat sitting on top of your panel, even if the panel or screen resolution changes.
+- [`windows/README.md`](windows/README.md) — Windows setup, controls, differences from
+  Linux and troubleshooting.
+- [`windows/PETS.md`](windows/PETS.md) — full ability/flight/sound details, source
+  ZIP hashes, attribution, licence/IP notes and verification notes.
+- [`LINUX.md`](LINUX.md) — the original Linux tabby cat guide.
+- [`CONTRIBUTING.md`](CONTRIBUTING.md) — development setup, testing and PR guidance.
+- [`LICENSE`](LICENSE) — MIT License.
+- [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) — third-party sprite and asset
+  terms.
 
-Moving the cat means moving the whole window, which is how it walks across the screen.
+## Original Linux cat
 
-### 5.4 Behaviour
-The cat is always in one **state**:
+The original `cat.py` is still included for Linux (X11, GTK 3 + Cairo). It is
+cat-only, with walking, grooming, napping, staring, tantrums, window climbing, tray
+icon and its own installer. It requires an X11/Xorg session with compositing
+enabled; it does not work under Wayland.
 
-`walk · sit · groom · flick (tail) · nap · stare · back · blink · held · fall · eat · angry · chew · scratch · sulk`
+```bash
+python3 cat.py              # try it
+bash install.sh             # app-menu entry + start at login
+bash install.sh --uninstall # remove them
+```
 
-Each state lasts a random time. When it ends, the cat picks the next one by weighted chance:
+<p align="center">
+  <img src="images/walk_right.gif" alt="Original tabby cat walking right" width="220">
+  <img src="images/groom.gif" alt="Original tabby cat grooming" width="160">
+</p>
 
-- **Energy:** walking uses it up and napping refills it, so a tired cat is more likely to nap.
-- **Edges:** it turns around at the sides of the screen.
-- **Your mouse:** if the pointer comes within 160 px, there's a 75% chance it stops and
-  stares. After that it ignores the mouse for 25 seconds, so it doesn't stare all the time.
-- **After petting:** it always lingers and looks at you for a moment.
+See [`LINUX.md`](LINUX.md) for requirements, setup, behaviour, how it works and
+troubleshooting.
 
-### 5.4b Climbing
-- Every update the cat gets the list of open windows from Wnck (on Windows, from
-  `EnumWindows`), topmost first. It skips minimised, fullscreen and maximised windows,
-  and other workspaces.
-- A window top counts as a floor where the cat's middle is over the window, there's room
-  above it on the screen, and no window higher in the stack covers that spot.
-- **Perched:** the cat's feet follow the window's top edge, and when the window moves
-  sideways the cat moves with it. Walking stops at the window's ends.
-- **Fall:** gravity pulls it down, and it lands on the first window top its feet pass,
-  or on the panel.
-- Windows that draw their own title bar (GTK header bars) have an invisible shadow
-  around them. The cat reads `_GTK_FRAME_EXTENTS` with `xprop` so it sits on the real
-  edge, not floating above it.
+## Contributing
 
-### 5.5 Attention and tantrums
-- Every update, the cat checks whether the mouse has moved. If it moved in the last 3 minutes
-  you count as "here", and the `ignored` timer goes up.
-- Mood = how many of the thresholds (5, 10, 15 min) the timer has passed.
-- Once mood is above 0, every 40–80 seconds of being ignored it picks a **tantrum** suited
-  to its mood (angry stare / chew paper / scratch screen), walks over to below your pointer
-  (giving up after 12 s), then does it.
-- **Scratch marks** live in a second invisible window placed above the cat. Its input shape
-  is empty, so every click passes through it. Each swipe adds three claw lines that are drawn
-  quickly downward, stay for 25 s, and fade out over the last 4 s.
-- Any attention calls `attention()`, which resets the timer and mood to 0.
+Pull requests, forks and your own versions are welcome — no permission or CLA needed.
+By opening a PR you agree that your contributions to the code and docs are released
+under the [MIT License](LICENSE). See [`CONTRIBUTING.md`](CONTRIBUTING.md) for
+development setup, manual checks and PR tips.
 
-### 5.6 Your input
-| Event | What happens in the code |
-|---|---|
-| Click (press and release without moving) | `pet()` → blink state + heart |
-| Press and move more than 5 px | "held" state; the window follows your pointer |
-| Release after dragging | "fall" state; gravity pulls it down to the panel, then it sits |
-| Double-click | Follow mode: it walks toward the mouse's horizontal position for 20 s |
-| Right-click | A GTK pop-up menu |
-| Click a furious cat | First click: "sulk" (back turned). Second click: forgiven |
+If your fork or version redistributes the Pokémon sheets, keep their credit files and
+non-commercial terms (below). For a rights-clean version, remove `windows/pets/` or
+replace them with your own art.
 
-### 5.7 What it remembers
-Size, position and the "Climb on windows" choice are saved in
-`~/.config/desktop-cat/config.json` every 30 seconds and when it quits.
-A lock file in `/run/user/<id>/desktop-cat.lock` stops a second copy from starting.
+## Attribution, terms and reuse
 
----
+**Please read this before sharing, redistributing or publishing the repository.**
 
-## 6. Files
+### Pokémon sprites
 
-| Path | What it is |
-|---|---|
-| `~/Desktop/Cat/cat.py` | The cat program (window, behaviour, drawing) |
-| `~/Desktop/Cat/sprites/` | The 24 frame images the program uses |
-| `~/Desktop/Cat/images/` | Preview GIFs for this README, and `extra_sprites_strip.png` (source of the eating/chewing frames) |
-| `~/Desktop/Cat/extract_sprites.py` | One-time tool that pulled the frames out of the HTML page |
-| `~/Desktop/Cat/install.sh` | Installer (`--uninstall` removes it) |
-| `~/Desktop/Cat/windows/` | The Windows version: `desktop_cat.py`, `install.bat`, its own README |
-| `~/.cache/desktop-cat/tray.png` | Tray icon, made from `sprites/front.png` at start-up |
-| `~/.config/autostart/desktop-cat.desktop` | Starts the cat at login |
-| `~/.local/share/applications/desktop-cat.desktop` | App menu entry |
-| `~/.config/desktop-cat/config.json` | Saved size and position |
+The Pokémon sheets in `windows/pets/` come from **PMD SpriteCollab**:
 
-⚠️ Keep this folder where it is: the menu entry and start-at-login point to it.
-If you move the folder, run `bash install.sh` again from the new place.
+- Site: <https://sprites.pmdcollab.org/>
+- Repository: <https://github.com/PMDCollab/SpriteCollab>
+- Terms: contributors permit copying, redistribution, remixing and building on the
+  material for **non-commercial** use with **appropriate credit**, under
+  **CC BY-NC 4.0** (<https://creativecommons.org/licenses/by-nc/4.0/>).
 
----
+Keep the per-pet `credits.txt` files with the sheets. Summary of credits:
 
-## 7. Settings you can change
+- **CHUNSOFT** — base animation sets on all six Pokémon (from the source credit
+  files).
+- **Emboarger** (Discord ID `237286997645983744`) — additional Charizard animations
+  including `Charge`, `Hop`, `Sleep`, `Shoot` and `Swing`.
+- **JFain** (Discord ID `702275233125630042`) — additional Jigglypuff animations
+  including `Eat`, `EventSleep`, `Wake` and others.
 
-These are at the top of `cat.py`. Restart the cat after editing.
+`windows/PETS.md` lists the exact source ZIP SHA-256 hashes, copied sheets and full
+credit lines; `windows/pets/<name>/credits.txt` has the original credit text.
 
-| Setting | Default | What it changes |
-|---|---|---|
-| `WALK_SPEED` | 1.3 | Walking speed |
-| `FOLLOW_SPEED` | 2.2 | Speed when following your mouse |
-| `NOTICE_RADIUS` | 160 | How close (in px) the mouse must come before it notices |
-| `NOTICE_COOLDOWN` | 25 | Seconds before it notices the mouse again |
-| `TICK_MS` | 33 | Time between updates in ms (lower = smoother, uses slightly more CPU) |
-| `MOOD_AFTER` | 5, 10, 15 min | How long you can ignore it before it becomes annoyed / angry / furious |
-| `DEMAND_EVERY` | 40–80 s | Time between tantrums once it's cross |
-| `AWAY_AFTER` | 180 s | No mouse movement for this long = you're away, so it stops counting |
-| `SCRATCH_LIFE` | 25 s | How long scratch marks stay on screen |
+### Pokémon IP
 
-How often it does each activity is set in `choose_next()`. For example, raise the
-"nap" number for a lazier cat or the "walk" number for a busier one. (The Windows version has the same settings in `windows/desktop_cat.py`.)
+The sprites depict Pokémon characters, whose names and designs are intellectual
+property of Nintendo / Creatures Inc. / GAME FREAK inc. / The Pokémon Company.
+SpriteCollab's CC BY-NC licence comes from its contributors and does not grant
+rights to the franchise. This is a **non-commercial fan project** and is not
+affiliated with or endorsed by The Pokémon Company. Pokémon Support's article
+["Can I use Pokémon images or materials?"](https://support.pokemon.com/hc/en-us/articles/360000634094-Can-I-use-Pok%C3%A9mon-images-or-materials)
+asks people not to use the company's intellectual property in projects. Use and
+share the Pokémon assets at your own discretion; to get a rights-clean build, remove
+`windows/pets/` (the original cat remains selectable and works on its own).
 
----
+### Sounds
 
-## 8. Troubleshooting
+All `windows/pets/*.wav` files are **original synthetic sound effects generated for
+this project**. They are not recordings from the games, anime or films and are not
+official Pokémon cries.
 
-| Problem | Fix |
-|---|---|
-| Black box around the cat | Desktop effects are off: System Settings → Effects → turn them on |
-| Cat doesn't appear | Run `python3 ~/Desktop/Cat/cat.py` in a terminal to see the error |
-| "No sprites found" | Run `extract_sprites.py` (section 5.1) |
-| Hidden behind a fullscreen video or game | Normal: fullscreen apps sit above everything |
-| Cat is too small | Right-click → Size → 2× or 3× |
-| The cat is too needy | Raise `MOOD_AFTER` in `cat.py` (for example to 20, 40, 60 minutes) |
-| It's angry and won't calm down | Pet it twice, or right-click → Feed |
-| Doesn't work after switching to a Wayland session | The cat needs X11: pick "Cinnamon" (not Wayland) on the login screen |
-| Dropping it on a window doesn't work | Check right-click → **Climb on windows** is ticked (it's missing if Wnck isn't installed: `sudo apt install gir1.2-wnck-3.0`). It won't land on maximised windows |
-| No tray icon | Your panel needs a system tray (on Mint, the "Xapp Status Applet" or "System Tray" applet) |
-| Hid the cat and can't find the tray icon | `pkill -f Desktop/Cat/cat.py`, then start it again: it always starts visible |
+### Project code and license
 
----
+The original project code (`cat.py`, `windows/desktop_cat.py`, `windows/pet_art.py`,
+`install.bat`, `install.sh`, `extract_sprites.py`), documentation and original
+synthetic sound effects are released under the [MIT License](LICENSE)
+(© 2026 desktopPet contributors). You may use, copy, modify, merge, publish, fork,
+sublicense and sell copies of them, including for your own version, as long as the
+MIT copyright and permission notice is included.
 
-## 9. Possible add-ons later
-- More than one cat
+This does **not** relicense third-party assets:
 
-Done: walking and napping on top of open windows (drop it there), a tray icon for show/hide, and a Windows version.
+- **Pokémon sprite sheets** in `windows/pets/` remain under SpriteCollab's
+  CC BY-NC 4.0 terms and the Pokémon IP caveats above. Remove `windows/pets/` if you
+  need a rights-clean build.
+- **Original tabby cat art** in `sprites/` and preview images in `images/` came from
+  the original Desktop Cat project without a separate recorded licence; check the
+  original sprite source's terms before reusing that art outside this project.
+  `images/pets_lineup.png` also contains Pokémon sprites.
 
-# IF YOU WANT ANY OTHER PET DO IT YOURSELF I AM NOT GONNA DO IT
-# desktopPet
+See [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) and
+[`windows/PETS.md`](windows/PETS.md) for the complete third-party details.
